@@ -98,4 +98,55 @@ describe('local archive store', () => {
     expect(() => store.restoreBackup({ format: 'outro', version: 1, snapshots: [] })).toThrow(/backup/i)
     expect(() => store.saveSnapshot('nome com espaço', { followers: [], following: [] })).toThrow(/@ válido/i)
   })
+
+  it('derives directed graph edges and persists favorites', () => {
+    store.saveSnapshot('alpha', {
+      followers: ['charlie', 'delta'],
+      following: ['bravo', 'echo'],
+      sourceFiles: ['varredura ao vivo'],
+    })
+    store.saveSnapshot('bravo', {
+      followers: ['alpha', 'foxtrot'],
+      following: ['alpha', 'golf'],
+      sourceFiles: ['varredura ao vivo'],
+    })
+    expect(store.addFavorite('echo')).toEqual(['echo'])
+
+    const graph = store.getGraph()
+    expect(graph.stats).toMatchObject({ tracked: 2, favorites: 1, connections: 4, edges: 6 })
+    expect(graph.nodes.find((node) => node.id === 'echo')).toMatchObject({ kind: 'favorite', favorite: true })
+    expect(graph.nodes.find((node) => node.id === 'bravo')).toMatchObject({ kind: 'tracked', groupId: 'bravo' })
+    expect(graph.edges).toEqual(expect.arrayContaining([
+      { source: 'alpha', target: 'bravo', mutual: true },
+      { source: 'alpha', target: 'echo', mutual: false },
+      { source: 'charlie', target: 'alpha', mutual: false },
+      { source: 'bravo', target: 'golf', mutual: false },
+    ]))
+
+    const backup = store.createBackup()
+    expect(backup.favorites).toEqual(['echo'])
+    expect(store.removeFavorite('echo')).toEqual([])
+    store.restoreBackup(backup)
+    expect(store.loadFavorites()).toEqual(['echo'])
+  })
+
+  it('caps very large connection sets and reports truncation', () => {
+    const followers = Array.from({ length: 400 }, (_, index) => `perfil${String(index).padStart(3, '0')}`)
+    store.saveSnapshot('hub', { followers, following: [], sourceFiles: ['varredura ao vivo'] })
+    const graph = store.getGraph()
+    expect(graph.stats.connections).toBe(320)
+    expect(graph.stats.totalConnections).toBe(400)
+    expect(graph.truncated).toBe(true)
+    expect(graph.nodes).toHaveLength(321)
+  })
+
+  it('invalidates the graph cache when a new snapshot arrives', () => {
+    store.saveSnapshot('alpha', { followers: ['charlie'], following: [], sourceFiles: ['varredura ao vivo'] })
+    expect(store.getGraph().edges).toEqual([{ source: 'charlie', target: 'alpha', mutual: false }])
+
+    store.saveSnapshot('alpha', { followers: ['charlie'], following: ['golf'], sourceFiles: ['varredura ao vivo'] })
+    expect(store.getGraph().edges).toEqual(expect.arrayContaining([
+      { source: 'alpha', target: 'golf', mutual: false },
+    ]))
+  })
 })

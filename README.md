@@ -49,6 +49,12 @@ Perfis públicos funcionam sem seguir a conta. Perfis privados só podem ser lid
 
 O Argos não publica nada, não envia mensagens e não executa ações no perfil. A automação roda em um Firefox local controlado pelo Playwright. Use com moderação: leituras muito frequentes podem ser temporariamente bloqueadas pelo Instagram.
 
+## Grafo de relações
+
+A página **Grafo** desenha um canvas force-directed com os perfis monitorados, os favoritos e as conexões de seguidores/seguindo. Verde indica “segue”, terracota indica “é seguido” e dourado indica relação mútua. Arraste os nós, use o scroll para dar zoom, clique em um nó para abrir os detalhes e use a busca para localizar um perfil.
+
+Favoritos podem ser marcados com a estrela na visualização das listas. Eles aparecem na seção **Favoritos** de Perfis e viram nós do grafo mesmo antes de terem uma verificação própria.
+
 ## Dados e backups
 
 Perfis, verificações e listas ficam em `data/argos.db`, um banco SQLite local. Reiniciar o servidor, trocar a porta da interface ou fechar o navegador não apaga o histórico.
@@ -60,15 +66,16 @@ Na primeira execução desta versão, o Argos tenta importar automaticamente um 
 ## Estrutura
 
 - `server/index.mjs` — API local, fila de verificações e arquivos estáticos de produção.
-- `server/archive-store.mjs` — banco SQLite com perfis, verificações e listas.
+- `server/archive-store.mjs` — banco SQLite com perfis, verificações, listas, favoritos e cache incremental do grafo.
 - `server/instagram.mjs` — automação Playwright e paginação das listas.
 - `server/firefox-session.mjs` — leitura local dos cookies do Firefox.
 - `server/session-store.mjs` — sessão manual opcional em `data/session.json`.
 - `server/scan-core.mjs` — normalização, extração de perfil e paginação testável.
 - `src/api.ts` — cliente da API local.
 - `src/relationships.ts` — normalização de `@`, links e listas.
-- `src/db.ts` — cliente do arquivo local, backup e migração do histórico antigo.
+- `src/db.ts` — cliente do arquivo local, favoritos, grafo, backup e migração do histórico antigo.
 - `src/App.tsx` — painel, comparações, histórico, listas e diálogos.
+- `src/GraphPage.tsx` — canvas force-directed, clusters, zoom, arraste e painel de detalhes.
 - `src/styles.css` — interface responsiva.
 - `public/argos-logo.svg` — símbolo oficial (fundo preto), usado no favicon e nos ícones de app.
 - `public/argos-mark.svg` — o mesmo símbolo sem a moldura preta, usado na sidebar.

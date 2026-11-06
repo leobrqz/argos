@@ -250,6 +250,43 @@ app.delete('/api/archive/accounts/:handle', (request, response) => {
   }
 })
 
+app.get('/api/favorites', (request, response) => {
+  response.json({ favorites: archive.loadFavorites() })
+})
+
+app.put('/api/favorites/:handle', (request, response) => {
+  try {
+    const favorites = archive.addFavorite(request.params.handle)
+    return response.json({ favorites })
+  } catch (error) {
+    return response.status(400).json({
+      error: { code: 'invalid_favorite', message: error instanceof Error ? error.message : 'Não consegui favoritar este perfil.' },
+    })
+  }
+})
+
+app.delete('/api/favorites/:handle', (request, response) => {
+  try {
+    const favorites = archive.removeFavorite(request.params.handle)
+    return response.json({ favorites })
+  } catch (error) {
+    return response.status(500).json({
+      error: { code: 'favorite_delete_failed', message: error instanceof Error ? error.message : 'Não consegui remover este favorito.' },
+    })
+  }
+})
+
+app.get('/api/graph', (request, response) => {
+  try {
+    response.json(archive.getGraph())
+  } catch (error) {
+    console.error('[argos] falha ao montar o grafo:', error)
+    response.status(500).json({
+      error: { code: 'graph_failed', message: 'Não consegui montar o grafo de relações.' },
+    })
+  }
+})
+
 app.use('/api', (request, response) => {
   response.status(404).json({ error: { code: 'not_found', message: 'Rota não encontrada.' } })
 })

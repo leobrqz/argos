@@ -1,0 +1,875 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { PointerEvent as ReactPointerEvent } from 'react'
+import {
+  forceCenter,
+  forceCollide,
+  forceLink,
+  forceManyBody,
+  forceSimulation,
+  forceX,
+  forceY,
+} from 'd3-force'
+import type { Force, Simulation, SimulationLinkDatum, SimulationNodeDatum } from 'd3-force'
+import {
+  ArrowUpRight,
+  Maximize2,
+  Minus,
+  Plus,
+  RefreshCw,
+  ScanLine,
+  Search,
+  Star,
+  X,
+} from 'lucide-react'
+import { loadGraph, type GraphData, type GraphNode, type ProfileAccount } from './db'
+
+type SimNode = GraphNode & SimulationNodeDatum
+type SimLink = SimulationLinkDatum<SimNode> & {
+  source: SimNode | string
+  target: SimNode | string
+  mutual: boolean
+}
+type Transform = { x: number; y: number; k: number }
+type Size = { width: number; height: number }
+
+const FOLLOWING = '#2f6a4a'
+const FOLLOWER = '#b04f3c'
+const MUTUAL = '#b58a4c'
+const INK = '#17181b'
+const MUTED = '#9b9da3'
+const SURFACE = '#fbfbfa'
+const GRID = '#eceef0'
+
+const dateFormatter = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' })
+const timeFormatter = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' })
+
+function formatDate(timestamp: number): string {
+  return dateFormatter.format(new Date(timestamp))
+}
+
+function formatTime(timestamp: number): string {
+  return timeFormatter.format(new Date(timestamp))
+}
+
+function plural(value: number, singular: string, pluralForm: string): string {
+  return `${value} ${value === 1 ? singular : pluralForm}`
+}
+
+function nodeRadius(node: GraphNode): number {
+  if (node.kind === 'tracked') return 15 + Math.min(4, node.degree / 14)
+  if (node.kind === 'favorite') return 12
+  return 4.5 + Math.min(3.5, node.degree * 0.6)
+}
+
+function hashAngle(id: string): { angle: number; distance: number } {
+  let hash = 2166136261
+  for (let index = 0; index < id.length; index += 1) {
+    hash ^= id.charCodeAt(index)
+    hash = Math.imul(hash, 16777619)
+  }
+  const value = hash >>> 0
+  return { angle: (value % 360) * (Math.PI / 180), distance: 42 + (value % 72) }
+}
+
+function createClusterForce(strength: number): Force<SimNode, SimLink> {
+  let nodes: SimNode[] = []
+  const force = (alpha: number) => {
+    const byId = new Map(nodes.map((node) => [node.id, node]))
+    for (const node of nodes) {
+      if (node.kind !== 'connection') continue
+      const anchor = byId.get(node.groupId)
+      if (!anchor || anchor === node) continue
+      node.vx = (node.vx ?? 0) + ((anchor.x ?? 0) - (node.x ?? 0)) * strength * alpha
+      node.vy = (node.vy ?? 0) + ((anchor.y ?? 0) - (node.y ?? 0)) * strength * alpha
+    }
+  }
+  force.initialize = (value: SimNode[]) => { nodes = value }
+  return force
+}
+
+function drawStar(ctx: CanvasRenderingContext2D, cx: number, cy: number, outer: number, inner: number, color: string) {
+  ctx.beginPath()
+  for (let index = 0; index < 10; index += 1) {
+    const radius = index % 2 === 0 ? outer : inner
+    const angle = -Math.PI / 2 + (index * Math.PI) / 5
+    const x = cx + Math.cos(angle) * radius
+    const y = cy + Math.sin(angle) * radius
+    if (index === 0) ctx.moveTo(x, y)
+    else ctx.lineTo(x, y)
+  }
+  ctx.closePath()
+  ctx.fillStyle = color
+  ctx.fill()
+}
+
+function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, radius: number) {
+  const r = Math.min(radius, width / 2, height / 2)
+  ctx.beginPath()
+  ctx.moveTo(x + r, y)
+  ctx.arcTo(x + width, y, x + width, y + height, r)
+  ctx.arcTo(x + width, y + height, x, y + height, r)
+  ctx.arcTo(x, y + height, x, y, r)
+  ctx.arcTo(x, y, x + width, y, r)
+  ctx.closePath()
+}
+
+function drawArrow(ctx: CanvasRenderingContext2D, x: number, y: number, angle: number, color: string, size: number) {
+  ctx.beginPath()
+  ctx.moveTo(x, y)
+  ctx.lineTo(x - Math.cos(angle - 0.45) * size, y - Math.sin(angle - 0.45) * size)
+  ctx.lineTo(x - Math.cos(angle + 0.45) * size, y - Math.sin(angle + 0.45) * size)
+  ctx.closePath()
+  ctx.fillStyle = color
+  ctx.fill()
+}
+
+function endpoint(node: SimNode | string): SimNode | undefined {
+  return typeof node === 'object' ? node : undefined
+}
+
+export function GraphPage({
+  accounts,
+  favorites,
+  snapshots,
+  onScan,
+  onScanProfile,
+  onToggleFavorite,
+  onOpenProfile,
+}: {
+  accounts: ProfileAccount[]
+  favorites: string[]
+  snapshots: unknown[]
+  onScan: () => void
+  onScanProfile: (handle: string) => void
+  onToggleFavorite: (handle: string) => void
+  onOpenProfile: (handle: string) => void
+}) {
+  const [data, setData] = useState<GraphData | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [reloadKey, setReloadKey] = useState(0)
+  const [selectedId, setSelectedId] = useState('')
+  const [query, setQuery] = useState('')
+  const [size, setSize] = useState<Size>({ width: 0, height: 0 })
+
+  const wrapperRef = useRef<HTMLDivElement>(null)
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const nodesRef = useRef<SimNode[]>([])
+  const linksRef = useRef<SimLink[]>([])
+  const simulationRef = useRef<Simulation<SimNode, SimLink> | null>(null)
+  const transformRef = useRef<Transform>({ x: 0, y: 0, k: 1 })
+  const hoverRef = useRef<string | null>(null)
+  const positionsRef = useRef(new Map<string, { x: number; y: number }>())
+  const fittedRef = useRef(false)
+  const drawRef = useRef<() => void>(() => {})
+  const dragRef = useRef<{
+    kind: 'node' | 'pan'
+    node?: SimNode
+    startX: number
+    startY: number
+    lastX: number
+    lastY: number
+    moved: boolean
+  } | null>(null)
+
+  const favoriteSet = useMemo(() => new Set(favorites), [favorites])
+  const hasData = accounts.length > 0 || favorites.length > 0
+  const selectedNode = data?.nodes.find((node) => node.id === selectedId)
+
+  useEffect(() => {
+    let cancelled = false
+    setLoading(true)
+    setError('')
+    loadGraph()
+      .then((value) => {
+        if (cancelled) return
+        setData(value)
+        setLoading(false)
+      })
+      .catch((reason) => {
+        if (cancelled) return
+        setError(reason instanceof Error ? reason.message : 'Não consegui carregar o grafo.')
+        setLoading(false)
+      })
+    return () => { cancelled = true }
+  }, [favorites, reloadKey, snapshots])
+
+  useEffect(() => {
+    if (!wrapperRef.current) return
+    const wrapper = wrapperRef.current
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0]
+      if (!entry) return
+      setSize({ width: entry.contentRect.width, height: entry.contentRect.height })
+    })
+    observer.observe(wrapper)
+    setSize({ width: wrapper.clientWidth, height: wrapper.clientHeight })
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    if (data && selectedId && !data.nodes.some((node) => node.id === selectedId)) setSelectedId('')
+  }, [data, selectedId])
+
+  useEffect(() => {
+    if (!data || !size.width || !size.height) return
+    const width = size.width
+    const height = size.height
+    const centerX = width / 2
+    const centerY = height / 2
+    const nodeById = new Map<string, SimNode>()
+    const anchors = data.nodes.filter((node) => node.kind !== 'connection')
+    const anchorRadius = anchors.length <= 1
+      ? 0
+      : anchors.length === 2
+        ? Math.min(width * 0.24, height * 0.34)
+        : Math.max(96, Math.min(width, height) * 0.23)
+
+    const nodes: SimNode[] = data.nodes.map((node, index) => {
+      const previous = positionsRef.current.get(node.id)
+      if (previous) return { ...node, x: previous.x, y: previous.y }
+      if (node.kind !== 'connection') {
+        const anchorIndex = anchors.findIndex((anchor) => anchor.id === node.id)
+        const angle = anchors.length <= 1
+          ? 0
+          : anchors.length === 2
+            ? (anchorIndex === 0 ? Math.PI : 0)
+            : -Math.PI / 2 + (anchorIndex / Math.max(1, anchors.length)) * Math.PI * 2
+        return {
+          ...node,
+          x: centerX + Math.cos(angle) * anchorRadius,
+          y: centerY + Math.sin(angle) * anchorRadius,
+        }
+      }
+      const seed = hashAngle(node.id)
+      const baseX = centerX
+      const baseY = centerY
+      return {
+        ...node,
+        x: baseX + Math.cos(seed.angle) * seed.distance + (index % 5),
+        y: baseY + Math.sin(seed.angle) * seed.distance + (index % 3),
+      }
+    })
+
+    for (const node of nodes) nodeById.set(node.id, node)
+    for (const node of nodes) {
+      if (node.kind !== 'connection' || !nodeById.has(node.groupId)) continue
+      if (positionsRef.current.has(node.id)) continue
+      const anchor = nodeById.get(node.groupId)
+      if (!anchor) continue
+      const seed = hashAngle(node.id)
+      node.x = (anchor.x ?? centerX) + Math.cos(seed.angle) * seed.distance
+      node.y = (anchor.y ?? centerY) + Math.sin(seed.angle) * seed.distance
+    }
+
+    const links: SimLink[] = data.edges.flatMap((edge) => {
+      const source = nodeById.get(edge.source)
+      const target = nodeById.get(edge.target)
+      if (!source || !target) return []
+      return [{ source, target, mutual: edge.mutual }]
+    })
+
+    nodesRef.current = nodes
+    linksRef.current = links
+    fittedRef.current = false
+
+    const simulation = forceSimulation<SimNode, SimLink>(nodes)
+      .force('link', forceLink<SimNode, SimLink>(links)
+        .id((node) => node.id)
+        .distance((link) => {
+          const source = endpoint(link.source)
+          const target = endpoint(link.target)
+          if (!source || !target) return 70
+          if (source.kind !== 'connection' && target.kind !== 'connection') return 170
+          if (source.kind === 'connection' && target.kind === 'connection') return 36
+          const seed = hashAngle(`${source.id}:${target.id}`)
+          const spread = 42 + (seed.distance - 42) * 0.85
+          return link.mutual ? spread + 14 : spread
+        })
+        .strength((link) => (link.mutual ? 0.34 : 0.2)))
+      .force('charge', forceManyBody<SimNode>().strength((node) => {
+        if (node.kind === 'tracked') return -700
+        if (node.kind === 'favorite') return -460
+        return -82
+      }))
+      .force('center', forceCenter(centerX, centerY))
+      .force('x', forceX(centerX).strength(0.012))
+      .force('y', forceY(centerY).strength(0.012))
+      .force('collide', forceCollide<SimNode>((node) => nodeRadius(node) + 8).iterations(2))
+      .force('cluster', createClusterForce(0.045))
+      .alpha(0.9)
+      .alphaDecay(0.025)
+      .velocityDecay(0.38)
+      .on('tick', () => {
+        for (const node of nodes) positionsRef.current.set(node.id, { x: node.x ?? 0, y: node.y ?? 0 })
+        drawRef.current()
+      })
+      .on('end', () => {
+        if (fittedRef.current) return
+        fittedRef.current = true
+        fitToView(true)
+      })
+    simulationRef.current = simulation
+    drawRef.current()
+    const fitTimer = window.setTimeout(() => fitToView(true), 950)
+    return () => {
+      window.clearTimeout(fitTimer)
+      simulation.stop()
+      if (simulationRef.current === simulation) simulationRef.current = null
+    }
+  }, [data, size])
+
+  function fitToView(redraw = false) {
+    const nodes = nodesRef.current
+    const canvas = canvasRef.current
+    if (!nodes.length || !canvas) return
+    const width = size.width
+    const height = size.height
+    if (!width || !height) return
+    let minX = Infinity
+    let minY = Infinity
+    let maxX = -Infinity
+    let maxY = -Infinity
+    for (const node of nodes) {
+      minX = Math.min(minX, node.x ?? 0)
+      minY = Math.min(minY, node.y ?? 0)
+      maxX = Math.max(maxX, node.x ?? 0)
+      maxY = Math.max(maxY, node.y ?? 0)
+    }
+    const contentWidth = Math.max(1, maxX - minX)
+    const contentHeight = Math.max(1, maxY - minY)
+    const padX = Math.min(96, Math.max(54, width * 0.08))
+    const padY = 76
+    const k = Math.min(1.45, Math.max(0.28, Math.min((width - padX * 2) / contentWidth, (height - padY * 2) / contentHeight)))
+    const next = {
+      k,
+      x: width / 2 - ((minX + maxX) / 2) * k,
+      y: height / 2 - ((minY + maxY) / 2) * k,
+    }
+    transformRef.current = next
+    if (redraw) drawRef.current()
+  }
+
+  function centerOn(node: SimNode, k = 1) {
+    const width = size.width
+    const height = size.height
+    if (!width || !height) return
+    transformRef.current = {
+      k,
+      x: width / 2 - (node.x ?? 0) * k,
+      y: height / 2 - (node.y ?? 0) * k,
+    }
+    setSelectedId(node.id)
+    drawRef.current()
+  }
+
+  function zoomAt(screenX: number, screenY: number, factor: number) {
+    const current = transformRef.current
+    const nextK = Math.min(3.4, Math.max(0.22, current.k * factor))
+    const worldX = (screenX - current.x) / current.k
+    const worldY = (screenY - current.y) / current.k
+    transformRef.current = {
+      k: nextK,
+      x: screenX - worldX * nextK,
+      y: screenY - worldY * nextK,
+    }
+    drawRef.current()
+  }
+
+  function reorganize() {
+    const nodes = nodesRef.current
+    if (!nodes.length || !size.width || !size.height) return
+    for (const node of nodes) {
+      node.x = size.width / 2 + (Math.random() - 0.5) * size.width * 0.72
+      node.y = size.height / 2 + (Math.random() - 0.5) * size.height * 0.72
+      node.vx = 0
+      node.vy = 0
+      node.fx = null
+      node.fy = null
+    }
+    fittedRef.current = false
+    setSelectedId('')
+    simulationRef.current?.alpha(0.95).restart()
+    drawRef.current()
+  }
+
+  function screenPoint(event: ReactPointerEvent<HTMLCanvasElement>): { x: number; y: number } {
+    const rect = event.currentTarget.getBoundingClientRect()
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top }
+  }
+
+  function hitTest(screenX: number, screenY: number): SimNode | null {
+    const transform = transformRef.current
+    const candidates = [...nodesRef.current].reverse()
+    for (const node of candidates) {
+      const x = (node.x ?? 0) * transform.k + transform.x
+      const y = (node.y ?? 0) * transform.k + transform.y
+      if (Math.hypot(screenX - x, screenY - y) <= nodeRadius(node) + 7) return node
+    }
+    return null
+  }
+
+  function handlePointerDown(event: ReactPointerEvent<HTMLCanvasElement>) {
+    const point = screenPoint(event)
+    const node = hitTest(point.x, point.y)
+    event.currentTarget.setPointerCapture(event.pointerId)
+    if (node) {
+      node.fx = node.x
+      node.fy = node.y
+      simulationRef.current?.alphaTarget(0.18).restart()
+      event.currentTarget.style.cursor = 'grabbing'
+    }
+    dragRef.current = {
+      kind: node ? 'node' : 'pan',
+      node: node ?? undefined,
+      startX: point.x,
+      startY: point.y,
+      lastX: point.x,
+      lastY: point.y,
+      moved: false,
+    }
+  }
+
+  function handlePointerMove(event: ReactPointerEvent<HTMLCanvasElement>) {
+    const point = screenPoint(event)
+    const drag = dragRef.current
+    if (drag) {
+      const distance = Math.hypot(point.x - drag.startX, point.y - drag.startY)
+      if (distance > 3) drag.moved = true
+      if (drag.kind === 'node' && drag.node) {
+        const transform = transformRef.current
+        drag.node.fx = (point.x - transform.x) / transform.k
+        drag.node.fy = (point.y - transform.y) / transform.k
+        simulationRef.current?.alphaTarget(0.18).restart()
+      } else if (drag.kind === 'pan') {
+        transformRef.current = {
+          ...transformRef.current,
+          x: transformRef.current.x + point.x - drag.lastX,
+          y: transformRef.current.y + point.y - drag.lastY,
+        }
+      }
+      drag.lastX = point.x
+      drag.lastY = point.y
+      drawRef.current()
+      return
+    }
+    const node = hitTest(point.x, point.y)
+    const next = node?.id ?? null
+    event.currentTarget.style.cursor = node ? 'pointer' : 'grab'
+    if (next !== hoverRef.current) {
+      hoverRef.current = next
+      drawRef.current()
+    }
+  }
+
+  function handlePointerUp(event: ReactPointerEvent<HTMLCanvasElement>) {
+    const drag = dragRef.current
+    dragRef.current = null
+    if (drag?.kind === 'node' && drag.node) {
+      drag.node.fx = null
+      drag.node.fy = null
+      simulationRef.current?.alphaTarget(0).restart()
+      if (!drag.moved) setSelectedId(drag.node.id)
+    } else if (drag && !drag.moved) {
+      setSelectedId('')
+    }
+    event.currentTarget.style.cursor = 'grab'
+    try { event.currentTarget.releasePointerCapture(event.pointerId) } catch { /* already released */ }
+    drawRef.current()
+  }
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const handler = (event: WheelEvent) => {
+      event.preventDefault()
+      const rect = canvas.getBoundingClientRect()
+      const screenX = event.clientX - rect.left
+      const screenY = event.clientY - rect.top
+      zoomAt(screenX, screenY, Math.exp(-event.deltaY * 0.0014))
+    }
+    canvas.addEventListener('wheel', handler, { passive: false })
+    return () => canvas.removeEventListener('wheel', handler)
+  }, [])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const context = canvas.getContext('2d')
+    if (!context) return
+    const width = size.width
+    const height = size.height
+    if (!width || !height) return
+
+    const dpr = window.devicePixelRatio || 1
+    if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+      canvas.width = Math.round(width * dpr)
+      canvas.height = Math.round(height * dpr)
+    }
+    const draw = () => {
+      context.setTransform(dpr, 0, 0, dpr, 0, 0)
+      context.clearRect(0, 0, width, height)
+      context.fillStyle = SURFACE
+      context.fillRect(0, 0, width, height)
+
+      const transform = transformRef.current
+      const nodes = nodesRef.current
+      const links = linksRef.current
+      const byId = new Map(nodes.map((node) => [node.id, node]))
+      const focus = selectedId || hoverRef.current
+      const neighbors = new Set<string>()
+      if (focus) {
+        neighbors.add(focus)
+        for (const link of links) {
+          const source = endpoint(link.source)
+          const target = endpoint(link.target)
+          if (!source || !target) continue
+          if (source.id === focus) neighbors.add(target.id)
+          if (target.id === focus) neighbors.add(source.id)
+        }
+      }
+      const normalizedQuery = query.trim().toLowerCase().replace(/^@/, '')
+
+      const toneById = new Map<string, 'following' | 'follower' | 'mutual'>()
+      const toneRank = { follower: 0, following: 1, mutual: 2 } as const
+      const setTone = (id: string, tone: 'following' | 'follower' | 'mutual') => {
+        const node = byId.get(id)
+        if (!node || node.kind !== 'connection') return
+        const current = toneById.get(id)
+        if (!current || toneRank[tone] > toneRank[current]) toneById.set(id, tone)
+      }
+      for (const link of links) {
+        const source = endpoint(link.source)
+        const target = endpoint(link.target)
+        if (!source || !target) continue
+        if (link.mutual) {
+          setTone(source.id, 'mutual')
+          setTone(target.id, 'mutual')
+        } else {
+          if (source.kind === 'connection' && target.kind !== 'connection') setTone(source.id, 'follower')
+          if (target.kind === 'connection' && source.kind !== 'connection') setTone(target.id, 'following')
+        }
+      }
+
+      const grid = 24
+      const offsetX = ((transform.x % grid) + grid) % grid
+      const offsetY = ((transform.y % grid) + grid) % grid
+      context.fillStyle = GRID
+      for (let x = offsetX; x < width; x += grid) {
+        for (let y = offsetY; y < height; y += grid) context.fillRect(x, y, 1, 1)
+      }
+
+      const groups = new Map<string, SimNode[]>()
+      for (const node of nodes) {
+        const key = node.kind === 'connection' ? node.groupId : node.id
+        const members = groups.get(key) ?? []
+        members.push(node)
+        groups.set(key, members)
+      }
+      for (const [anchorId, members] of groups) {
+        if (members.length < 2) continue
+        const anchor = byId.get(anchorId)
+        if (!anchor) continue
+        const anchorX = (anchor.x ?? 0) * transform.k + transform.x
+        const anchorY = (anchor.y ?? 0) * transform.k + transform.y
+        let radius = 54
+        for (const member of members) {
+          const x = (member.x ?? 0) * transform.k + transform.x
+          const y = (member.y ?? 0) * transform.k + transform.y
+          radius = Math.max(radius, Math.hypot(x - anchorX, y - anchorY) + 30)
+        }
+        radius = Math.min(260, radius)
+        context.beginPath()
+        context.arc(anchorX, anchorY, radius, 0, Math.PI * 2)
+        context.fillStyle = anchor.favorite ? 'rgba(181, 138, 76, .055)' : 'rgba(23, 24, 27, .028)'
+        context.fill()
+        context.strokeStyle = anchor.favorite ? 'rgba(181, 138, 76, .16)' : 'rgba(23, 24, 27, .09)'
+        context.lineWidth = 1
+        context.setLineDash([4, 6])
+        context.stroke()
+        context.setLineDash([])
+      }
+
+      for (const link of links) {
+        const source = endpoint(link.source)
+        const target = endpoint(link.target)
+        if (!source || !target) continue
+        const touchesFocus = !focus || source.id === focus || target.id === focus
+        const isMutual = link.mutual
+        let color = MUTED
+        if (isMutual) color = MUTUAL
+        else if (focus) {
+          if (source.id === focus) color = FOLLOWING
+          else if (target.id === focus) color = FOLLOWER
+        } else {
+          const sourceMonitor = source.kind !== 'connection'
+          const targetMonitor = target.kind !== 'connection'
+          if (sourceMonitor && !targetMonitor) color = FOLLOWING
+          else if (!sourceMonitor && targetMonitor) color = FOLLOWER
+          else if (sourceMonitor && targetMonitor) color = FOLLOWING
+        }
+        const sourceX = (source.x ?? 0) * transform.k + transform.x
+        const sourceY = (source.y ?? 0) * transform.k + transform.y
+        const targetX = (target.x ?? 0) * transform.k + transform.x
+        const targetY = (target.y ?? 0) * transform.k + transform.y
+        const dx = targetX - sourceX
+        const dy = targetY - sourceY
+        const length = Math.hypot(dx, dy)
+        if (length < 2) continue
+        const sourceRadius = nodeRadius(source) * (focus === source.id ? 1.12 : 1)
+        const targetRadius = nodeRadius(target) * (focus === target.id ? 1.12 : 1)
+        const ux = dx / length
+        const uy = dy / length
+        const startX = sourceX + ux * (sourceRadius + 2)
+        const startY = sourceY + uy * (sourceRadius + 2)
+        const endX = targetX - ux * (targetRadius + 4)
+        const endY = targetY - uy * (targetRadius + 4)
+        const curve = isMutual ? 0 : Math.min(30, length * 0.08)
+        const controlX = (startX + endX) / 2 - uy * curve
+        const controlY = (startY + endY) / 2 + ux * curve
+        context.globalAlpha = focus ? (touchesFocus ? .88 : .07) : .42
+        context.strokeStyle = color
+        context.lineWidth = focus && touchesFocus ? 2 : isMutual ? 1.7 : 1.15
+        context.beginPath()
+        context.moveTo(startX, startY)
+        context.quadraticCurveTo(controlX, controlY, endX, endY)
+        context.stroke()
+        const arrowSize = focus && touchesFocus ? 6 : 4.7
+        const targetAngle = Math.atan2(endY - controlY, endX - controlX)
+        drawArrow(context, endX, endY, targetAngle, color, arrowSize)
+        if (isMutual) {
+          const sourceAngle = Math.atan2(startY - controlY, startX - controlX)
+          drawArrow(context, startX, startY, sourceAngle, color, arrowSize)
+        }
+        context.globalAlpha = 1
+      }
+
+      const ordered = [...nodes].sort((a, b) => {
+        if (a.id === selectedId) return 1
+        if (b.id === selectedId) return -1
+        const rank = (node: SimNode) => node.kind === 'connection' ? 0 : node.kind === 'favorite' ? 1 : 2
+        return rank(a) - rank(b)
+      })
+      for (const node of ordered) {
+        const x = (node.x ?? 0) * transform.k + transform.x
+        const y = (node.y ?? 0) * transform.k + transform.y
+        if (x < -60 || x > width + 60 || y < -60 || y > height + 60) continue
+        const queryMatch = normalizedQuery && node.id.includes(normalizedQuery)
+        const dimmed = (normalizedQuery && !queryMatch) || (focus && !neighbors.has(node.id))
+        context.globalAlpha = dimmed ? .16 : 1
+        const selected = node.id === selectedId
+        const hovered = node.id === hoverRef.current
+        const radius = nodeRadius(node) * (selected ? 1.12 : 1)
+        const isAnchor = node.kind !== 'connection'
+
+        if (isAnchor) {
+          context.save()
+          context.shadowColor = 'rgba(16, 24, 40, .18)'
+          context.shadowBlur = 16
+          context.shadowOffsetY = 4
+        }
+        context.beginPath()
+        context.arc(x, y, radius, 0, Math.PI * 2)
+        if (node.kind === 'tracked') context.fillStyle = INK
+        else if (node.kind === 'favorite') context.fillStyle = MUTUAL
+        else if (toneById.get(node.id) === 'mutual') context.fillStyle = '#fbf4e7'
+        else if (toneById.get(node.id) === 'following') context.fillStyle = '#edf6f0'
+        else if (toneById.get(node.id) === 'follower') context.fillStyle = '#fbf0ed'
+        else context.fillStyle = '#ffffff'
+        context.fill()
+        if (isAnchor) context.restore()
+        context.lineWidth = node.kind === 'connection' ? 1.2 : 2
+        const connectionTone = toneById.get(node.id)
+        context.strokeStyle = node.favorite
+          ? MUTUAL
+          : node.kind === 'connection'
+            ? connectionTone === 'mutual'
+              ? '#d9bd8f'
+              : connectionTone === 'following'
+                ? '#b9d4c2'
+                : connectionTone === 'follower'
+                  ? '#e4c1b8'
+                  : '#c9cbd0'
+            : '#ffffff'
+        context.stroke()
+        if (selected) {
+          context.beginPath()
+          context.arc(x, y, radius + 4.5, 0, Math.PI * 2)
+          context.strokeStyle = INK
+          context.lineWidth = 1.5
+          context.stroke()
+        } else if (hovered) {
+          context.beginPath()
+          context.arc(x, y, radius + 3, 0, Math.PI * 2)
+          context.strokeStyle = 'rgba(23, 24, 27, .35)'
+          context.lineWidth = 1.2
+          context.stroke()
+        }
+
+        if (node.favorite) {
+          const badgeX = x + radius * .72
+          const badgeY = y - radius * .72
+          context.beginPath()
+          context.arc(badgeX, badgeY, 6, 0, Math.PI * 2)
+          context.fillStyle = MUTUAL
+          context.fill()
+          context.strokeStyle = SURFACE
+          context.lineWidth = 1.2
+          context.stroke()
+          drawStar(context, badgeX, badgeY, 3.5, 1.6, '#ffffff')
+        }
+
+        const showLabel = isAnchor || hovered || selected || queryMatch || node.degree >= 4
+        if (showLabel) {
+          context.font = `${isAnchor ? '600 11px' : '500 10px'} 'DM Sans Variable', system-ui, sans-serif`
+          const text = `@${node.id}`
+          const textWidth = context.measureText(text).width
+          const padX = 5
+          const labelWidth = textWidth + padX * 2
+          const labelHeight = isAnchor ? 18 : 16
+          const labelX = x - labelWidth / 2
+          const labelY = y + radius + 8
+          roundRect(context, labelX, labelY, labelWidth, labelHeight, 5)
+          context.fillStyle = 'rgba(255, 255, 255, .94)'
+          context.fill()
+          context.strokeStyle = 'rgba(23, 24, 27, .08)'
+          context.lineWidth = 1
+          context.stroke()
+          context.fillStyle = INK
+          context.textAlign = 'center'
+          context.textBaseline = 'middle'
+          context.fillText(text, x, labelY + labelHeight / 2 + .5)
+        }
+        context.globalAlpha = 1
+      }
+    }
+    drawRef.current = draw
+    draw()
+  }, [hoverRef, query, selectedId, size])
+
+  const relationshipCounts = useMemo(() => {
+    if (!data || !selectedNode) return { following: 0, followers: 0, mutual: 0 }
+    let followingCount = 0
+    let followersCount = 0
+    let mutualCount = 0
+    for (const edge of data.edges) {
+      if (edge.mutual) {
+        if (edge.source === selectedNode.id || edge.target === selectedNode.id) {
+          followingCount += 1
+          followersCount += 1
+          mutualCount += 1
+        }
+      } else if (edge.source === selectedNode.id) followingCount += 1
+      else if (edge.target === selectedNode.id) followersCount += 1
+    }
+    return { following: followingCount, followers: followersCount, mutual: mutualCount }
+  }, [data, selectedNode])
+
+  if (!hasData) {
+    return (
+      <section className="empty-workspace">
+        <img className="empty-workspace__logo" src="/argos-logo.svg" alt="" aria-hidden="true" draggable={false} />
+        <h2>Nenhum perfil para mapear</h2>
+        <p>Faça a primeira verificação ou favorite um perfil para começar a construir o mapa de relações.</p>
+        <div className="empty-workspace__actions">
+          <button className="button button--accent" onClick={onScan}><ScanLine size={15} /> Nova verificação</button>
+        </div>
+      </section>
+    )
+  }
+
+  return (
+    <div className="graph-page">
+      <section className="graph-card">
+        <header className="graph-head">
+          <div>
+            <h2>Mapa de relações</h2>
+            <p>{data ? `${plural(data.stats.tracked, 'monitorado', 'monitorados')} · ${plural(data.stats.favorites, 'favorito', 'favoritos')} · ${plural(data.stats.connections, 'conexão', 'conexões')} · ${plural(data.stats.edges, 'relação', 'relações')}` : 'Montando o mapa…'}</p>
+          </div>
+          <div className="graph-actions">
+            <label className="graph-search">
+              <Search size={14} />
+              <input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter') return
+                  const normalized = query.trim().toLowerCase().replace(/^@/, '')
+                  const node = nodesRef.current.find((item) => item.id.includes(normalized))
+                  if (node) centerOn(node)
+                }}
+                placeholder="Buscar perfil…"
+                aria-label="Buscar no grafo"
+              />
+              {query && <button type="button" aria-label="Limpar busca" onClick={() => setQuery('')}><X size={12} /></button>}
+            </label>
+            <button className="button button--outline button--small" onClick={reorganize}><RefreshCw size={14} /> Reorganizar</button>
+            <button className="button button--outline button--small" onClick={() => fitToView(true)}><Maximize2 size={14} /> Ajustar</button>
+          </div>
+        </header>
+        <div className="graph-canvas-wrap" ref={wrapperRef}>
+          <canvas
+            ref={canvasRef}
+            className="graph-canvas"
+            aria-label="Grafo de relações entre perfis"
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerLeave={() => { if (!dragRef.current) { hoverRef.current = null; drawRef.current() } }}
+          />
+          <div className="graph-legend">
+            <span><i className="graph-edge is-following" /> segue</span>
+            <span><i className="graph-edge is-follower" /> seguidor</span>
+            <span><i className="graph-edge is-mutual" /> mútuo</span>
+            <span><Star size={11} fill="currentColor" /> favorito</span>
+          </div>
+          <div className="graph-zoom">
+            <button aria-label="Aproximar" onClick={() => zoomAt(size.width / 2, size.height / 2, 1.22)}><Plus size={14} /></button>
+            <button aria-label="Afastar" onClick={() => zoomAt(size.width / 2, size.height / 2, 0.82)}><Minus size={14} /></button>
+          </div>
+          {data?.truncated && (
+            <div className="graph-truncated">
+              Mostrando {data.stats.connections} de {data.stats.totalConnections} conexões. O mapa prioriza quem conecta mais perfis monitorados.
+            </div>
+          )}
+          {loading && <div className={`graph-status ${data ? 'is-compact' : ''}`}><span className="spinner spinner--dark" />{data ? 'Atualizando relações…' : 'Montando o mapa…'}</div>}
+          {error && (
+            <div className="graph-status graph-status--error">
+              <span>{error}</span>
+              <button className="text-button" onClick={() => setReloadKey((value) => value + 1)}>Tentar de novo</button>
+            </div>
+          )}
+          {selectedNode && (
+            <aside className="graph-panel">
+              <div className="graph-panel__head">
+                <span className="graph-panel__avatar">{selectedNode.id.slice(0, 1).toUpperCase()}</span>
+                <div><strong>@{selectedNode.id}</strong><span>{selectedNode.kind === 'tracked' ? 'Perfil monitorado' : selectedNode.kind === 'favorite' ? 'Favorito' : 'Conexão'}</span></div>
+                <button className="icon-button" aria-label="Fechar detalhes" onClick={() => setSelectedId('')}><X size={15} /></button>
+              </div>
+              {selectedNode.tracked ? (
+                <div className="graph-panel__metrics">
+                  <span><small>Seguidores</small><strong>{selectedNode.followersCount ?? 0}</strong></span>
+                  <span><small>Seguindo</small><strong>{selectedNode.followingCount ?? 0}</strong></span>
+                </div>
+              ) : (
+                <p className="graph-panel__note">{selectedNode.kind === 'favorite' ? 'Favorito ainda sem verificação própria.' : 'Conexão encontrada nas listas salvas.'}</p>
+              )}
+              <div className="graph-panel__relations">
+                <span><strong>{relationshipCounts.following}</strong> segue</span>
+                <span><strong>{relationshipCounts.followers}</strong> seguidores</span>
+                <span><strong>{relationshipCounts.mutual}</strong> {relationshipCounts.mutual === 1 ? 'mútuo' : 'mútuos'}</span>
+              </div>
+              {selectedNode.capturedAt && <p className="graph-panel__date">Última verificação em {formatDate(selectedNode.capturedAt)} às {formatTime(selectedNode.capturedAt)}</p>}
+              <div className="graph-panel__actions">
+                <button className="button button--accent button--small" onClick={() => onScanProfile(selectedNode.id)}><ScanLine size={14} /> Verificar</button>
+                <button className="button button--outline button--small" onClick={() => onToggleFavorite(selectedNode.id)}><Star size={14} fill={favoriteSet.has(selectedNode.id) ? 'currentColor' : 'none'} /> {favoriteSet.has(selectedNode.id) ? 'Remover favorito' : 'Favoritar'}</button>
+                {selectedNode.tracked && <button className="text-button" onClick={() => onOpenProfile(selectedNode.id)}>Abrir painel <span aria-hidden="true">→</span></button>}
+                <a className="graph-panel__external" href={`https://www.instagram.com/${encodeURIComponent(selectedNode.id)}/`} target="_blank" rel="noreferrer">Instagram <ArrowUpRight size={13} /></a>
+              </div>
+            </aside>
+          )}
+        </div>
+      </section>
+    </div>
+  )
+}

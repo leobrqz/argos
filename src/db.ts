@@ -31,6 +31,41 @@ export type ArchiveBackup = {
   accounts: ProfileAccount[]
   snapshots: Snapshot[]
   lists: SnapshotLists[]
+  favorites?: string[]
+}
+
+export type GraphNodeKind = 'tracked' | 'favorite' | 'connection'
+
+export type GraphNode = {
+  id: string
+  tracked: boolean
+  favorite: boolean
+  kind: GraphNodeKind
+  followersCount: number | null
+  followingCount: number | null
+  capturedAt: number | null
+  snapshotCount: number
+  groupId: string
+  degree: number
+}
+
+export type GraphEdge = {
+  source: string
+  target: string
+  mutual: boolean
+}
+
+export type GraphData = {
+  nodes: GraphNode[]
+  edges: GraphEdge[]
+  stats: {
+    tracked: number
+    favorites: number
+    connections: number
+    totalConnections: number
+    edges: number
+  }
+  truncated: boolean
 }
 
 type ArchiveData = { accounts: ProfileAccount[]; snapshots: Snapshot[] }
@@ -135,4 +170,23 @@ export async function restoreBackup(value: unknown): Promise<number> {
 
 export async function removeAccount(handle: string): Promise<void> {
   await apiRequest<{ removed: boolean }>(`/api/archive/accounts/${encodeURIComponent(handle)}`, { method: 'DELETE' }, 30000)
+}
+
+export async function loadFavorites(): Promise<string[]> {
+  const result = await apiRequest<{ favorites: string[] }>('/api/favorites', {}, 20000)
+  return result.favorites
+}
+
+export async function addFavorite(handle: string): Promise<string[]> {
+  const result = await apiRequest<{ favorites: string[] }>(`/api/favorites/${encodeURIComponent(handle)}`, { method: 'PUT' }, 20000)
+  return result.favorites
+}
+
+export async function removeFavorite(handle: string): Promise<string[]> {
+  const result = await apiRequest<{ favorites: string[] }>(`/api/favorites/${encodeURIComponent(handle)}`, { method: 'DELETE' }, 20000)
+  return result.favorites
+}
+
+export async function loadGraph(): Promise<GraphData> {
+  return apiRequest<GraphData>('/api/graph', {}, 30000)
 }

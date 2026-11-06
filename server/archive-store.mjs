@@ -83,6 +83,10 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       followers TEXT NOT NULL,
       following TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS favorites (
+      handle TEXT PRIMARY KEY,
+      created_at INTEGER NOT NULL
+    );
   `)
 
   const selectAccount = db.prepare('SELECT handle, created_at FROM accounts WHERE handle = ?')
@@ -107,6 +111,12 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       following = excluded.following
   `)
   const selectLists = db.prepare('SELECT snapshot_key, followers, following FROM lists WHERE snapshot_key = ?')
+  const selectFavorites = db.prepare('SELECT handle FROM favorites ORDER BY handle ASC')
+  const insertFavorite = db.prepare('INSERT INTO favorites (handle, created_at) VALUES (?, ?) ON CONFLICT(handle) DO NOTHING')
+  const deleteFavorite = db.prepare('DELETE FROM favorites WHERE handle = ?')
+  const edgeCache = new Map()
+  let graphCache = null
+  const MAX_GRAPH_CONNECTIONS = 320
 
   function loadAccountData() {
     const accounts = db.prepare('SELECT handle, created_at FROM accounts ORDER BY created_at ASC').all()
@@ -119,6 +129,170 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     if (typeof snapshotKey !== 'string' || !snapshotKey) return undefined
     const row = selectLists.get(snapshotKey)
     return row ? rowToList(row) : undefined
+  }
+
+  function loadFavorites() {
+    return selectFavorites.all().map((row) => row.handle)
+  }
+
+  function addFavorite(handleInput) {
+    const handle = normalizeHandle(handleInput)
+    if (!handle) throw new Error('Digite um @ válido para favoritar.')
+    insertFavorite.run(handle, Date.now())
+    graphCache = null
+    return loadFavorites()
+  }
+
+  function removeFavorite(handleInput) {
+    const handle = normalizeHandle(handleInput)
+    if (handle) deleteFavorite.run(handle)
+    graphCache = null
+    return loadFavorites()
+  }
+
+  function snapshotListsCached(snapshotKey) {
+    let lists = edgeCache.get(snapshotKey)
+    if (!lists) {
+      const row = selectLists.get(snapshotKey)
+      lists = row
+        ? { followers: parseJson(row.followers, []), following: parseJson(row.following, []) }
+        : { followers: [], following: [] }
+      edgeCache.set(snapshotKey, lists)
+      if (edgeCache.size > 80) edgeCache.delete(edgeCache.keys().next().value)
+    }
+    return lists
+  }
+
+  function getGraph() {
+    const latest = new Map()
+    const snapshotCounts = new Map()
+    const allSnapshots = db.prepare('SELECT * FROM snapshots ORDER BY captured_at DESC').all()
+    for (const row of allSnapshots) {
+      snapshotCounts.set(row.account_handle, (snapshotCounts.get(row.account_handle) ?? 0) + 1)
+      if (!latest.has(row.account_handle)) latest.set(row.account_handle, row)
+    }
+    const favorites = new Set(loadFavorites())
+    const fingerprint = `${[...latest.entries()].map(([handle, row]) => `${handle}:${row.snapshot_key}`).sort().join('|')}#${[...favorites].sort().join(',')}`
+    if (graphCache?.fingerprint === fingerprint) return graphCache.value
+
+    const nodes = new Map()
+    const directed = new Map()
+    const ensureNode = (handle) => {
+      let node = nodes.get(handle)
+      if (node) return node
+      const snapshot = latest.get(handle)
+      const favorite = favorites.has(handle)
+      node = {
+        id: handle,
+        tracked: Boolean(snapshot),
+        favorite,
+        kind: snapshot ? 'tracked' : favorite ? 'favorite' : 'connection',
+        followersCount: snapshot ? Number(snapshot.followers_count) : null,
+        followingCount: snapshot ? Number(snapshot.following_count) : null,
+        capturedAt: snapshot ? Number(snapshot.captured_at) : null,
+        snapshotCount: snapshotCounts.get(handle) ?? 0,
+        groupId: handle,
+        degree: 0,
+      }
+      nodes.set(handle, node)
+      return node
+    }
+    const addEdge = (source, target) => {
+      if (!source || !target || source === target) return
+      ensureNode(source)
+      ensureNode(target)
+      const key = `${source}\u0000${target}`
+      if (!directed.has(key)) directed.set(key, { source, target })
+    }
+
+    for (const [account, row] of latest) {
+      const lists = snapshotListsCached(row.snapshot_key)
+      for (const handle of lists.following) addEdge(account, handle)
+      for (const handle of lists.followers) addEdge(handle, account)
+    }
+    for (const handle of favorites) ensureNode(handle)
+
+    const groupCounts = new Map()
+    const bumpGroup = (connection, anchor) => {
+      const node = nodes.get(connection)
+      if (!node || node.kind !== 'connection') return
+      let counts = groupCounts.get(connection)
+      if (!counts) {
+        counts = new Map()
+        groupCounts.set(connection, counts)
+      }
+      counts.set(anchor, (counts.get(anchor) ?? 0) + 1)
+    }
+    for (const { source, target } of directed.values()) {
+      const sourceNode = nodes.get(source)
+      const targetNode = nodes.get(target)
+      sourceNode.degree += 1
+      targetNode.degree += 1
+      if (sourceNode.kind === 'connection' && (targetNode.tracked || targetNode.favorite)) bumpGroup(source, target)
+      if (targetNode.kind === 'connection' && (sourceNode.tracked || sourceNode.favorite)) bumpGroup(target, source)
+    }
+    for (const node of nodes.values()) {
+      if (node.kind !== 'connection') continue
+      const counts = groupCounts.get(node.id)
+      if (!counts) continue
+      let best = null
+      let bestCount = -1
+      for (const [anchor, count] of counts) {
+        if (count > bestCount) {
+          best = anchor
+          bestCount = count
+        }
+      }
+      if (best) node.groupId = best
+    }
+
+    const anchors = [...nodes.values()].filter((node) => node.tracked || node.favorite)
+    const connections = [...nodes.values()].filter((node) => node.kind === 'connection')
+    connections.sort((a, b) => {
+      const monitorsA = groupCounts.get(a.id)?.size ?? 0
+      const monitorsB = groupCounts.get(b.id)?.size ?? 0
+      return monitorsB - monitorsA || b.degree - a.degree || a.id.localeCompare(b.id)
+    })
+    const selectedConnections = connections.slice(0, MAX_GRAPH_CONNECTIONS)
+    const selected = new Set([...anchors.map((node) => node.id), ...selectedConnections.map((node) => node.id)])
+    const selectedNodes = [...selected].map((id) => nodes.get(id))
+    const edges = []
+    const seen = new Set()
+    for (const { source, target } of directed.values()) {
+      if (!selected.has(source) || !selected.has(target)) continue
+      if (directed.has(`${target}\u0000${source}`)) {
+        const a = source < target ? source : target
+        const b = source < target ? target : source
+        const key = `${a}\u0000${b}`
+        if (!seen.has(key)) {
+          seen.add(key)
+          edges.push({ source: a, target: b, mutual: true })
+        }
+      } else {
+        edges.push({ source, target, mutual: false })
+      }
+    }
+    const degree = new Map()
+    for (const edge of edges) {
+      degree.set(edge.source, (degree.get(edge.source) ?? 0) + 1)
+      degree.set(edge.target, (degree.get(edge.target) ?? 0) + 1)
+    }
+    for (const node of selectedNodes) node.degree = degree.get(node.id) ?? 0
+
+    const value = {
+      nodes: selectedNodes,
+      edges,
+      stats: {
+        tracked: anchors.filter((node) => node.tracked).length,
+        favorites: anchors.filter((node) => node.favorite).length,
+        connections: selectedConnections.length,
+        totalConnections: connections.length,
+        edges: edges.length,
+      },
+      truncated: connections.length > MAX_GRAPH_CONNECTIONS,
+    }
+    graphCache = { fingerprint, value }
+    return value
   }
 
   function saveSnapshot(handleInput, data = {}) {
@@ -167,6 +341,7 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       throw error
     }
 
+    graphCache = null
     return snapshot
   }
 
@@ -182,6 +357,7 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       accounts,
       snapshots,
       lists,
+      favorites: loadFavorites(),
     }
   }
 
@@ -206,6 +382,14 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
         const handle = normalizeHandle(account.handle)
         if (!handle) return []
         return [{ handle, createdAt: Number(account.createdAt) || Date.now() }]
+      })
+      : []
+
+    const favoriteHandles = Array.isArray(backup.favorites)
+      ? backup.favorites.flatMap((item) => {
+        const raw = typeof item === 'string' ? item : item && typeof item.handle === 'string' ? item.handle : ''
+        const handle = normalizeHandle(raw)
+        return handle ? [handle] : []
       })
       : []
 
@@ -266,12 +450,14 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
           insertAccount.run(snapshot.accountHandle, snapshot.capturedAt)
         }
       }
+      for (const handle of favoriteHandles) insertFavorite.run(handle, Date.now())
       db.exec('COMMIT')
     } catch (error) {
       db.exec('ROLLBACK')
       throw error
     }
 
+    graphCache = null
     return restored.length
   }
 
@@ -284,6 +470,7 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       db.prepare('DELETE FROM snapshots WHERE account_handle = ?').run(handle)
       const result = db.prepare('DELETE FROM accounts WHERE handle = ?').run(handle)
       db.exec('COMMIT')
+      graphCache = null
       return Number(result.changes) > 0
     } catch (error) {
       db.exec('ROLLBACK')
@@ -298,6 +485,10 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
   return {
     loadAccountData,
     loadSnapshotLists,
+    loadFavorites,
+    addFavorite,
+    removeFavorite,
+    getGraph,
     saveSnapshot,
     createBackup,
     restoreBackup,

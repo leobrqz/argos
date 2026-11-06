@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import express from 'express'
+import { createArchiveStore } from './archive-store.mjs'
 import { scanInstagram } from './instagram.mjs'
 import { ScanError, normalizeLimit, normalizeUsername } from './scan-core.mjs'
 import { findFirefoxSession } from './firefox-session.mjs'
@@ -21,10 +22,11 @@ const JOB_TTL_MS = 30 * 60 * 1000
 
 const jobs = new Map()
 let activeJobId = null
+const archive = createArchiveStore()
 
 const app = express()
 app.disable('x-powered-by')
-app.use(express.json({ limit: '32kb' }))
+app.use(express.json({ limit: '64mb' }))
 app.use((request, response, next) => {
   response.setHeader('Cache-Control', 'no-store')
   next()
@@ -110,13 +112,13 @@ function createJob({ username, limit, cookies }) {
       following: result.following.length,
       message: 'Verificação concluída.',
     }
-    console.log(`[fio] @${username}: ${result.followers.length} seguidores, ${result.following.length} seguindo (${Math.round(result.durationMs / 1000)}s)`)
+    console.log(`[argos] @${username}: ${result.followers.length} seguidores, ${result.following.length} seguindo (${Math.round(result.durationMs / 1000)}s)`)
   }).catch((error) => {
     job.status = 'error'
     job.error = error instanceof ScanError
       ? { code: error.code, message: error.message }
       : { code: 'scan_failed', message: 'A verificação falhou. Tente novamente em alguns instantes.' }
-    console.error(`[fio] falha ao verificar @${username}:`, error instanceof ScanError ? `${error.code}: ${error.message}` : error)
+    console.error(`[argos] falha ao verificar @${username}:`, error instanceof ScanError ? `${error.code}: ${error.message}` : error)
   }).finally(() => {
     job.finishedAt = new Date().toISOString()
     if (activeJobId === id) activeJobId = null
@@ -197,6 +199,57 @@ app.get('/api/scan/:jobId', (request, response) => {
   return response.json(publicJob(job))
 })
 
+app.get('/api/archive', (request, response) => {
+  response.json(archive.loadAccountData())
+})
+
+app.get('/api/archive/backup', (request, response) => {
+  response.json(archive.createBackup())
+})
+
+app.get('/api/archive/lists/:snapshotKey', (request, response) => {
+  const lists = archive.loadSnapshotLists(request.params.snapshotKey)
+  if (!lists) {
+    return response.status(404).json({
+      error: { code: 'snapshot_not_found', message: 'Esta verificação não está mais disponível.' },
+    })
+  }
+  return response.json(lists)
+})
+
+app.post('/api/archive/snapshots', (request, response) => {
+  try {
+    const snapshot = archive.saveSnapshot(request.body?.handle, request.body)
+    return response.status(201).json(snapshot)
+  } catch (error) {
+    return response.status(400).json({
+      error: { code: 'invalid_snapshot', message: error instanceof Error ? error.message : 'Não consegui salvar esta verificação.' },
+    })
+  }
+})
+
+app.post('/api/archive/restore', (request, response) => {
+  try {
+    const restored = archive.restoreBackup(request.body)
+    return response.json({ restored })
+  } catch (error) {
+    return response.status(400).json({
+      error: { code: 'invalid_backup', message: error instanceof Error ? error.message : 'Não consegui restaurar este backup.' },
+    })
+  }
+})
+
+app.delete('/api/archive/accounts/:handle', (request, response) => {
+  try {
+    const removed = archive.removeAccount(request.params.handle)
+    return response.json({ removed })
+  } catch (error) {
+    return response.status(500).json({
+      error: { code: 'archive_delete_failed', message: error instanceof Error ? error.message : 'Não consegui apagar este perfil.' },
+    })
+  }
+})
+
 app.use('/api', (request, response) => {
   response.status(404).json({ error: { code: 'not_found', message: 'Rota não encontrada.' } })
 })
@@ -218,22 +271,22 @@ app.use((error, request, response, next) => {
   if (error?.type === 'entity.parse.failed') {
     return response.status(400).json({ error: { code: 'invalid_json', message: 'O corpo da solicitação não é um JSON válido.' } })
   }
-  console.error('[fio] erro inesperado:', error)
+  console.error('[argos] erro inesperado:', error)
   return response.status(500).json({ error: { code: 'server_error', message: 'O servidor local encontrou um erro inesperado.' } })
 })
 
 const server = app.listen(PORT, HOST, () => {
-  console.log(`[fio] API local em http://${HOST}:${PORT}`)
+  console.log(`[argos] API local em http://${HOST}:${PORT}`)
   if (!fs.existsSync(indexFile)) {
-    console.log('[fio] Modo desenvolvimento: abra a interface em http://localhost:5173')
+    console.log('[argos] Modo desenvolvimento: abra a interface em http://localhost:5173')
   }
 })
 
 server.on('error', (error) => {
   if (error.code === 'EADDRINUSE') {
-    console.error(`[fio] A porta ${PORT} já está em uso. Feche o outro processo ou use PORT=outra_porta.`)
+    console.error(`[argos] A porta ${PORT} já está em uso. Feche o outro processo ou use PORT=outra_porta.`)
   } else {
-    console.error('[fio] não consegui iniciar o servidor:', error)
+    console.error('[argos] não consegui iniciar o servidor:', error)
   }
   process.exitCode = 1
 })

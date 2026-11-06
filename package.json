@@ -1,5 +1,5 @@
 {
-  "name": "fio-social-archive",
+  "name": "argos",
   "private": true,
   "version": "1.0.0",
   "type": "module",
@@ -31,7 +31,6 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.2.1",
     "concurrently": "^10.0.6",
-    "fake-indexeddb": "^6.2.7",
     "typescript": "^5.9.3",
     "vite": "^8.3.6",
     "vitest": "^5.1.0"

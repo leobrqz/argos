@@ -52,7 +52,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(url: string, init: RequestInit = {}, timeoutMs = 20000): Promise<T> {
+export async function apiRequest<T>(url: string, init: RequestInit = {}, timeoutMs = 20000): Promise<T> {
   const controller = new AbortController()
   const timeout = window.setTimeout(() => controller.abort(), timeoutMs)
   try {
@@ -82,31 +82,31 @@ async function request<T>(url: string, init: RequestInit = {}, timeoutMs = 20000
 }
 
 export function getConnection(): Promise<ConnectionStatus> {
-  return request<ConnectionStatus>('/api/connection', {}, 15000)
+  return apiRequest<ConnectionStatus>('/api/connection', {}, 15000)
 }
 
 export function detectConnection(): Promise<ConnectionStatus> {
-  return request<ConnectionStatus>('/api/connection/detect', { method: 'POST' }, 20000)
+  return apiRequest<ConnectionStatus>('/api/connection/detect', { method: 'POST' }, 20000)
 }
 
 export function saveManualConnection(cookieOrSessionId: string, csrfToken = ''): Promise<ConnectionStatus> {
-  return request<ConnectionStatus>('/api/connection/manual', {
+  return apiRequest<ConnectionStatus>('/api/connection/manual', {
     method: 'POST',
     body: JSON.stringify({ cookie: cookieOrSessionId, csrfToken }),
   }, 15000)
 }
 
 export function clearManualConnection(): Promise<ConnectionStatus> {
-  return request<ConnectionStatus>('/api/connection/manual', { method: 'DELETE' }, 15000)
+  return apiRequest<ConnectionStatus>('/api/connection/manual', { method: 'DELETE' }, 15000)
 }
 
 export function startScan(username: string, limit: number): Promise<{ jobId: string; job: ScanJob }> {
-  return request<{ jobId: string; job: ScanJob }>('/api/scan', {
+  return apiRequest<{ jobId: string; job: ScanJob }>('/api/scan', {
     method: 'POST',
     body: JSON.stringify({ username, limit }),
   }, 20000)
 }
 
 export function getScan(jobId: string): Promise<ScanJob> {
-  return request<ScanJob>(`/api/scan/${encodeURIComponent(jobId)}`, {}, 15000)
+  return apiRequest<ScanJob>(`/api/scan/${encodeURIComponent(jobId)}`, {}, 15000)
 }

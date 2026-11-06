@@ -32,7 +32,7 @@ function sqliteCandidates(profilePath) {
 }
 
 function copyDatabase(source) {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fio-firefox-'))
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'argos-firefox-'))
   const target = path.join(tempDir, 'cookies.sqlite')
   for (const candidate of sqliteCandidates(source)) {
     if (!fs.existsSync(candidate)) continue

@@ -1,0 +1,101 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { createArchiveStore } from './archive-store.mjs'
+
+let directory
+let store
+
+beforeEach(() => {
+  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'argos-archive-'))
+  store = createArchiveStore(path.join(directory, 'argos.db'))
+})
+
+afterEach(() => {
+  store.close()
+  fs.rmSync(directory, { recursive: true, force: true })
+})
+
+describe('local archive store', () => {
+  it('saves normalized verifications with monotonic timestamps', () => {
+    const first = store.saveSnapshot('@My_Profile', {
+      followers: ['Bia', 'ana', 'ana', 'in valido', 42],
+      following: ['Caio'],
+      sourceFiles: ['varredura ao vivo'],
+    })
+    const second = store.saveSnapshot('my_profile', {
+      followers: ['ana', 'duda'],
+      following: ['caio', 'enzo'],
+      sourceFiles: ['varredura ao vivo'],
+      truncated: true,
+      limitedByInstagram: true,
+    })
+
+    expect(second.capturedAt).toBeGreaterThan(first.capturedAt)
+    expect(first).toMatchObject({ followersCount: 2, followingCount: 1, accountHandle: 'my_profile' })
+    expect(second).toMatchObject({ followersCount: 2, followingCount: 2, truncated: true, limitedByInstagram: true })
+    expect(store.loadSnapshotLists(first.snapshotKey)).toEqual({
+      snapshotKey: first.snapshotKey,
+      followers: ['ana', 'bia'],
+      following: ['caio'],
+    })
+    expect(store.loadAccountData().snapshots).toHaveLength(2)
+    expect(store.loadAccountData().snapshots[0].snapshotKey).toBe(second.snapshotKey)
+  })
+
+  it('restores a backup idempotently and removes an account history', () => {
+    store.saveSnapshot('my_profile', {
+      followers: ['ana', 'bia'],
+      following: ['caio'],
+      sourceFiles: ['followers_1.json', 'following.json'],
+    })
+    store.saveSnapshot('my_profile', {
+      followers: ['ana', 'duda'],
+      following: ['caio', 'enzo'],
+      sourceFiles: ['followers_1.json', 'following.json'],
+    })
+
+    const backup = store.createBackup()
+    expect(backup.format).toBe('argos-local-backup')
+    expect(backup.snapshots).toHaveLength(2)
+
+    expect(store.removeAccount('my_profile')).toBe(true)
+    expect(store.loadAccountData()).toEqual({ accounts: [], snapshots: [] })
+    expect(store.restoreBackup(backup)).toBe(2)
+    expect(store.restoreBackup(backup)).toBe(2)
+
+    const restored = store.loadAccountData()
+    expect(restored.accounts.map((account) => account.handle)).toEqual(['my_profile'])
+    expect(restored.snapshots).toHaveLength(2)
+    expect(store.loadSnapshotLists(backup.lists[1].snapshotKey)).toMatchObject({ followers: ['ana', 'duda'] })
+  })
+
+  it('accepts backups exported by the previous Fio version', () => {
+    const backup = {
+      format: 'fio-local-backup',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      accounts: [{ handle: 'perfil', createdAt: 1000 }],
+      snapshots: [{
+        snapshotKey: 'abc',
+        accountHandle: 'perfil',
+        capturedAt: 1000,
+        sourceFiles: ['followers_1.json'],
+        followersCount: 1,
+        followingCount: 1,
+        truncated: false,
+        limitedByInstagram: false,
+      }],
+      lists: [{ snapshotKey: 'abc', followers: ['ana'], following: ['bia'] }],
+    }
+
+    expect(store.restoreBackup(backup)).toBe(1)
+    expect(store.loadAccountData().snapshots[0]).toMatchObject({ snapshotKey: 'abc', accountHandle: 'perfil' })
+  })
+
+  it('rejects invalid backups and handles', () => {
+    expect(() => store.restoreBackup({ format: 'outro', version: 1, snapshots: [] })).toThrow(/backup/i)
+    expect(() => store.saveSnapshot('nome com espaço', { followers: [], following: [] })).toThrow(/@ válido/i)
+  })
+})

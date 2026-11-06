@@ -7,17 +7,14 @@ import {
   ArrowLeftRight,
   ArrowUpRight,
   Archive,
-  CalendarDays,
   Check,
   ChevronDown,
   CircleHelp,
-  Clock3,
   Download,
   HardDrive,
   History,
   Info,
   KeyRound,
-  LockKeyhole,
   PlugZap,
   Plus,
   RefreshCw,
@@ -70,6 +67,9 @@ const dateFormatter = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 
 const dateTimeFormatter = new Intl.DateTimeFormat('pt-BR', {
   day: '2-digit', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit',
 })
+const shortDateTimeFormatter = new Intl.DateTimeFormat('pt-BR', {
+  day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
+})
 
 function formatDate(timestamp: number): string {
   return dateFormatter.format(new Date(timestamp))
@@ -79,14 +79,12 @@ function formatDateTime(timestamp: number): string {
   return dateTimeFormatter.format(new Date(timestamp))
 }
 
-function count(value: number): string {
-  return numberFormatter.format(value)
+function formatShortDateTime(timestamp: number): string {
+  return shortDateTimeFormatter.format(new Date(timestamp))
 }
 
-function sourceLabel(snapshot: Snapshot): string {
-  if (snapshot.sourceFiles.includes('varredura ao vivo')) return 'Varredura ao vivo'
-  const files = snapshot.sourceFiles.filter(Boolean)
-  return files.length ? files.slice(0, 2).join(', ') : 'Backup restaurado'
+function count(value: number): string {
+  return numberFormatter.format(value)
 }
 
 function formatExpiry(timestamp: number | null): string {
@@ -106,7 +104,11 @@ function saveBlob(filename: string, content: Blob): void {
 function useDialogFocus(isOpen: boolean) {
   const ref = useRef<HTMLElement | null>(null)
   useEffect(() => {
-    if (isOpen) ref.current?.focus()
+    if (!isOpen) return
+    const dialog = ref.current
+    if (!dialog) return
+    const target = dialog.querySelector<HTMLElement>('[autofocus]:not([disabled]), input:not([type="hidden"]):not([disabled])')
+    ;(target ?? dialog).focus()
   }, [isOpen])
   return ref
 }
@@ -197,22 +199,21 @@ function SnapshotMetric({
   label,
   value,
   change,
-  caption,
 }: {
   label: string
   value: number
   change?: number
-  caption: string
 }) {
-  const captionText = change === undefined ? `Primeira verificação · ${caption}` : caption
+  const delta = change === undefined
+    ? 'Referência inicial'
+    : change === 0
+      ? 'Sem mudança desde a última'
+      : `${change > 0 ? '+' : '−'}${count(Math.abs(change))} desde a última`
   return (
     <article className="metric-panel">
-      <div className="metric-panel__top">
-        <p className="metric-label">{label}</p>
-        {change !== undefined && <span className={`metric-change ${change >= 0 ? 'is-up' : 'is-down'}`}>{change >= 0 ? '+' : '−'}{count(Math.abs(change))} desde a anterior</span>}
-      </div>
+      <span className="metric-label">{label}</span>
       <strong className="metric-value">{count(value)}</strong>
-      <p className="metric-caption">{captionText}</p>
+      <span className={`metric-delta ${change === undefined ? '' : change > 0 ? 'is-up' : change < 0 ? 'is-down' : ''}`}>{delta}</span>
     </article>
   )
 }
@@ -227,37 +228,16 @@ function EmptyWorkspace({
   onOpenConnection: () => void
 }) {
   return (
-    <div className="empty-workspace">
-      <div className="empty-workspace__art" aria-hidden="true">
-        <div className="archive-sheet archive-sheet--back"><span /><span /><span /></div>
-        <div className="archive-sheet archive-sheet--front">
-          <div className="archive-sheet__seal"><Activity size={17} /></div>
-          <span /><span /><span />
-        </div>
-        <div className="archive-pin"><span /></div>
+    <section className="empty-workspace">
+      <span className="empty-workspace__icon" aria-hidden="true"><ScanLine size={20} /></span>
+      <h2>Nenhuma verificação ainda</h2>
+      <p>Leia seguidores e seguindo de um perfil do Instagram. As listas ficam salvas neste computador e são comparadas a cada nova verificação.</p>
+      <div className="empty-workspace__actions">
+        {connection.connected
+          ? <button className="button button--primary" onClick={onScan}><Plus size={16} /> Nova verificação</button>
+          : <button className="button button--primary" onClick={onOpenConnection}><PlugZap size={15} /> Conectar Instagram</button>}
       </div>
-      <div className="empty-workspace__copy">
-        <h2>Comece com a primeira verificação.</h2>
-        <p>Informe o @ ou o link de um perfil. O Fio lê seguidores e seguindo, guarda as listas neste navegador e compara com a próxima verificação.</p>
-        <div className="empty-workspace__actions">
-          <button className="button button--primary" onClick={onScan}><ScanLine size={16} /> Verificar um perfil</button>
-          {!connection.connected && <button className="button button--outline" onClick={onOpenConnection}><PlugZap size={15} /> Conectar Instagram</button>}
-        </div>
-      </div>
-      <div className="export-guide">
-        <div className="export-guide__header">
-          <div className="export-guide__icon"><ScanLine size={17} /></div>
-          <div><h3>Como funciona</h3><p>Três passos, sem exportar arquivo</p></div>
-        </div>
-        <ol>
-          <li><span>1</span><p>Deixe sua sessão do <strong>Instagram ativa no Firefox</strong>. O Fio usa esse login só neste computador.</p></li>
-          <li><span>2</span><p>Digite o <strong>@ ou link do perfil</strong> e escolha um limite por lista.</p></li>
-          <li><span>3</span><p>O Fio lê as listas e <strong>compara automaticamente</strong> com a verificação anterior.</p></li>
-        </ol>
-        <div className="export-guide__note"><Info size={14} /> Funciona com perfis públicos. Perfis privados só aparecem se a conta conectada já os seguir.</div>
-      </div>
-      <div className="privacy-strip"><ShieldCheck size={16} /><span>A sessão é lida localmente e as listas ficam no seu navegador. Nada é enviado para outro serviço.</span><LockKeyhole size={14} /></div>
-    </div>
+    </section>
   )
 }
 
@@ -278,16 +258,15 @@ function SnapshotComparison({
     return (
       <section className="comparison-card comparison-card--first">
         <div className="comparison-card__header">
-          <div className="section-heading-inline"><span className="section-icon"><Activity size={17} /></span><div><h2>Variações entre verificações</h2><p>Esta é a primeira verificação desta conta.</p></div></div>
-          <span className="status-label"><span /> Referência criada</span>
+          <div><h2>Variações</h2><p>Esta é a primeira verificação desta conta.</p></div>
         </div>
-        <div className="first-capture-note"><span className="first-capture-note__mark"><Check size={16} /></span><div><strong>Próximo passo: comparar</strong><p>Ao fazer outra verificação, as novas conexões e as que deixaram de aparecer serão listadas aqui.</p></div></div>
+        <div className="first-capture-note"><Check size={16} /><span>As próximas verificações mostram novos seguidores e mudanças nas listas.</span></div>
       </section>
     )
   }
 
   if (!currentLists || !previousLists) {
-    return <section className="comparison-card comparison-loading"><span className="spinner spinner--large" /><span>Carregando as listas desta comparação…</span></section>
+    return <section className="comparison-card comparison-loading"><span className="spinner spinner--large" /><span>Carregando as listas…</span></section>
   }
 
   const changes = compareSnapshots(currentLists, previousLists)
@@ -295,20 +274,19 @@ function SnapshotComparison({
   return (
     <section className="comparison-card">
       <div className="comparison-card__header">
-        <div className="section-heading-inline"><span className="section-icon"><ArrowLeftRight size={17} /></span><div><h2>Variações entre verificações</h2><p><strong>{formatDate(current.capturedAt)}</strong><span className="comparison-arrow">comparada a</span>{formatDate(previous.capturedAt)}</p></div></div>
-        <button className="text-button" onClick={onGoToHistory}>Ver histórico <span aria-hidden="true">→</span></button>
+        <div><h2>Variações</h2><p><strong>{formatShortDateTime(current.capturedAt)}</strong> comparada a {formatShortDateTime(previous.capturedAt)}</p></div>
+        <button className="text-button" onClick={onGoToHistory}>Ver histórico</button>
       </div>
       {total === 0 ? (
-        <div className="no-change-state"><span><Check size={16} /></span><div><strong>Nenhuma diferença encontrada</strong><p>As duas listas de conexões estão iguais.</p></div></div>
+        <div className="no-change-state"><span><Check size={16} /></span><div><strong>Nenhuma diferença</strong><p>As duas listas estão iguais.</p></div></div>
       ) : (
         <div className="change-grid">
           <ChangeGroup title="Novos seguidores" icon={<ArrowDownLeft size={15} />} entries={changes.newFollowers} tone="positive" emptyLabel="Nenhum novo seguidor" />
-          <ChangeGroup title="Deixaram de aparecer" icon={<ArrowUpRight size={15} />} entries={changes.missingFollowers} tone="negative" emptyLabel="Nenhum perfil saiu da lista" />
-          <ChangeGroup title="Começou a seguir" icon={<ArrowUpRight size={15} />} entries={changes.newFollowing} tone="positive" emptyLabel="Nenhum perfil novo" />
-          <ChangeGroup title="Deixou de seguir" icon={<ArrowDownLeft size={15} />} entries={changes.stoppedFollowing} tone="negative" emptyLabel="Nenhuma mudança nessa lista" />
+          <ChangeGroup title="Saíram dos seguidores" icon={<ArrowUpRight size={15} />} entries={changes.missingFollowers} tone="negative" emptyLabel="Nenhuma saída" />
+          <ChangeGroup title="Passou a seguir" icon={<ArrowUpRight size={15} />} entries={changes.newFollowing} tone="positive" emptyLabel="Nenhum perfil novo" />
+          <ChangeGroup title="Deixou de seguir" icon={<ArrowDownLeft size={15} />} entries={changes.stoppedFollowing} tone="negative" emptyLabel="Nenhuma mudança" />
         </div>
       )}
-      <p className="comparison-footnote"><Info size={13} /> “Deixaram de aparecer” descreve a diferença entre as verificações; não indica o motivo da mudança.</p>
     </section>
   )
 }
@@ -371,7 +349,7 @@ function ScanDialog({
           {!connection.connected && (
             <div className="session-callout">
               <span className="session-callout__icon"><WifiOff size={16} /></span>
-              <div><strong>Conecte sua sessão do Instagram</strong><p>O Fio usa o login já aberto no seu Firefox, sem sair deste computador.</p></div>
+              <div><strong>Conecte sua sessão do Instagram</strong><p>O Argos usa o login já aberto no seu Firefox, sem sair deste computador.</p></div>
               <button className="button button--outline button--small" onClick={onOpenConnection}><PlugZap size={14} /> Conectar</button>
             </div>
           )}
@@ -389,11 +367,10 @@ function ScanDialog({
           {error && <div className="inline-error" role="alert"><Info size={15} />{error}</div>}
           <details className="inline-help">
             <summary><CircleHelp size={15} /> Como a verificação funciona?</summary>
-            <p>O Fio abre o perfil em um navegador local, usando a sessão do Instagram do seu Firefox. Ele pagina as listas de seguidores e seguindo, salva tudo neste navegador e compara com a verificação anterior. Nada é publicado e nenhuma ação é feita no perfil.</p>
+            <p>O Argos abre o perfil em um navegador local, usando a sessão do Instagram do seu Firefox. Ele pagina as listas de seguidores e seguindo, salva tudo neste computador e compara com a verificação anterior. Nada é publicado e nenhuma ação é feita no perfil.</p>
           </details>
         </div>
         <div className="dialog-footer">
-          <span className="dialog-secure"><LockKeyhole size={13} /> Executado no seu computador</span>
           <div><button className="button button--quiet" onClick={onClose} disabled={scanning}>Cancelar</button><button className="button button--primary" onClick={() => onScan(handle, limit)} disabled={scanning || !normalized || !connection.connected}>{scanning ? <span className="spinner" /> : <ScanLine size={15} />}{scanning ? 'Verificando…' : 'Iniciar verificação'}</button></div>
         </div>
       </section>
@@ -457,7 +434,7 @@ function ConnectionDialog({
             <h3>Como conectar</h3>
             <ol>
               <li><span>1</span><p>Abra o <strong>instagram.com no Firefox</strong> e confirme que você está logado.</p></li>
-              <li><span>2</span><p>Volte aqui e clique em <strong>Verificar o Firefox de novo</strong>. O Fio lê o cookie de sessão local.</p></li>
+              <li><span>2</span><p>Volte aqui e clique em <strong>Verificar o Firefox de novo</strong>. O Argos lê o cookie de sessão local.</p></li>
               <li><span>3</span><p>Se preferir, cole o <strong>sessionid</strong> manualmente abaixo.</p></li>
             </ol>
           </div>
@@ -475,7 +452,7 @@ function ConnectionDialog({
           {error && <div className="inline-error" role="alert"><Info size={15} />{error}</div>}
           <p className="connection-footnote"><Info size={13} /> O Instagram pode limitar listas muito grandes ou leituras muito frequentes. Use com moderação. Perfis privados só aparecem se a conta conectada já os seguir.</p>
         </div>
-        <div className="dialog-footer"><span className="dialog-secure"><LockKeyhole size={13} /> Sessão local</span><div><button className="button button--primary" onClick={onClose}>Fechar</button></div></div>
+        <div className="dialog-footer"><div><button className="button button--primary" onClick={onClose}>Fechar</button></div></div>
       </section>
     </div>
   )
@@ -496,20 +473,20 @@ function HelpDialog({
     <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
       <section ref={dialogRef} tabIndex={-1} className="dialog-card help-dialog" role="dialog" aria-modal="true" aria-labelledby="help-title" onKeyDown={(event) => trapDialogKeys(event, onClose)}>
         <div className="dialog-header">
-          <div><span className="dialog-icon"><CircleHelp size={17} /></span><div><h2 id="help-title">Como funciona</h2><p>Uma verificação local, sem exportar dados.</p></div></div>
+          <div><span className="dialog-icon"><CircleHelp size={17} /></span><div><h2 id="help-title">Como funciona</h2><p>Uma verificação local, sem arquivos.</p></div></div>
           <IconButton label="Fechar" onClick={onClose}><X size={18} /></IconButton>
         </div>
         <div className="dialog-content">
           <div className="connection-steps">
             <ol>
-              <li><span>1</span><p>Deixe a sessão do Instagram ativa no <strong>Firefox</strong>. O Fio lê o cookie local, só neste computador.</p></li>
-              <li><span>2</span><p>Digite um <strong>@ ou link de perfil público</strong> e escolha o limite por lista. O navegador de verificação abre o perfil e pagina seguidores e seguindo.</p></li>
-              <li><span>3</span><p>As listas são salvas no <strong>IndexedDB do seu navegador</strong> e comparadas com a verificação anterior. Nada é publicado.</p></li>
+              <li><span>1</span><p>Mantenha a sessão do Instagram ativa no <strong>Firefox</strong>. O Argos lê o cookie local, só neste computador.</p></li>
+              <li><span>2</span><p>Informe um <strong>@ ou link de perfil público</strong> e escolha o limite por lista.</p></li>
+              <li><span>3</span><p>As listas são salvas neste computador e comparadas com a <strong>verificação anterior</strong>. Nada é publicado.</p></li>
             </ol>
           </div>
-          <p className="connection-footnote"><Info size={13} /> O Instagram pode limitar listas muito grandes ou leituras muito frequentes. Perfis privados só aparecem se a conta conectada já os seguir.</p>
+          <p className="connection-footnote"><Info size={13} /> Perfis privados só aparecem se a conta conectada já os seguir. O Instagram pode limitar listas muito grandes.</p>
         </div>
-        <div className="dialog-footer"><span className="dialog-secure"><LockKeyhole size={13} /> Sessão e listas locais</span><div><button className="button button--quiet" onClick={onOpenConnection}><PlugZap size={14} /> Conexão</button><button className="button button--primary" onClick={onClose}>Entendi</button></div></div>
+        <div className="dialog-footer"><div><button className="button button--quiet" onClick={onOpenConnection}><PlugZap size={14} /> Conexão</button><button className="button button--primary" onClick={onClose}>Entendi</button></div></div>
       </section>
     </div>
   )
@@ -544,18 +521,18 @@ function DataDialog({
     <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
       <section ref={dialogRef} tabIndex={-1} className="dialog-card data-dialog" role="dialog" aria-modal="true" aria-labelledby="data-title" onKeyDown={(event) => trapDialogKeys(event, onClose)}>
         <div className="dialog-header">
-          <div><span className="dialog-icon"><HardDrive size={17} /></span><div><h2 id="data-title">Dados neste navegador</h2><p>As listas ficam apenas neste navegador.</p></div></div>
+          <div><span className="dialog-icon"><HardDrive size={17} /></span><div><h2 id="data-title">Dados e backup</h2><p>Perfis, verificações e listas neste computador.</p></div></div>
           <IconButton label="Fechar" onClick={onClose}><X size={18} /></IconButton>
         </div>
         <div className="dialog-content">
           <div className="storage-summary"><div><span>Perfis</span><strong>{count(accountsCount)}</strong></div><div><span>Verificações guardadas</span><strong>{count(snapshotCount)}</strong></div></div>
-          <div className="data-explanation"><ShieldCheck size={17} /><p>Os dados ficam no IndexedDB deste perfil do navegador. A verificação consulta o Instagram usando a sua sessão local; as listas não são enviadas para outro serviço. Exporte um backup antes de limpar os dados do navegador ou trocar de dispositivo.</p></div>
+          <div className="data-explanation"><ShieldCheck size={17} /><p>Os dados ficam em <code>data/argos.db</code>, neste computador. As listas não são enviadas para outro serviço. Exporte um backup antes de trocar de computador ou limpar os dados locais.</p></div>
           <label className="backup-upload">
             <Archive size={17} /><span><strong>Restaurar um backup</strong><small>Adiciona ao histórico atual sem substituir os dados.</small></span><input ref={backupInputRef} type="file" accept=".json,application/json" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) onRestoreFile(file); event.target.value = '' }} /><span className="backup-upload__action">Escolher</span>
           </label>
           {activeHandle && <div className="remove-profile-row"><div><strong>Apagar @{activeHandle}</strong><span>Remove este perfil e todas as verificações dele.</span></div>{confirmRemove ? <div className="confirm-actions"><button className="button button--quiet button--small" onClick={() => setConfirmRemove(false)}>Cancelar</button><button className="button button--danger button--small" onClick={onRemove}>Apagar histórico</button></div> : <button className="button button--quiet button--small" onClick={() => setConfirmRemove(true)}><Trash2 size={14} /> Apagar</button>}</div>}
         </div>
-        <div className="dialog-footer"><span className="dialog-secure"><LockKeyhole size={13} /> Armazenamento local</span><div><button className="button button--quiet" onClick={onClose}>Fechar</button><button className="button button--primary" onClick={onExport}><Download size={15} /> Baixar backup completo</button></div></div>
+        <div className="dialog-footer"><div><button className="button button--quiet" onClick={onClose}>Fechar</button><button className="button button--primary" onClick={onExport}><Download size={15} /> Baixar backup</button></div></div>
       </section>
     </div>
   )
@@ -585,25 +562,19 @@ function Overview({
   const followingChange = previous ? latest.followingCount - previous.followingCount : undefined
   return (
     <div className="overview-page">
-      <div className="page-intro">
-        <div><h2>Suas conexões, no tempo.</h2><p>Contagens da verificação mais recente e as mudanças desde a anterior.</p></div>
-        <button className="button button--outline" onClick={onGoToHistory}><History size={15} /> Todas as verificações</button>
-      </div>
       <div className="metrics-strip">
-        <SnapshotMetric label="Seguidores" value={latest.followersCount} change={followerChange} caption="na verificação atual" />
-        <SnapshotMetric label="Seguindo" value={latest.followingCount} change={followingChange} caption="na verificação atual" />
-        <article className="capture-panel">
-          <div className="capture-panel__head"><span className="capture-live"><span /> REGISTRADO</span></div>
-          <p className="metric-label">Última verificação</p>
-          <strong>{formatDate(latest.capturedAt)}</strong>
-          <p className="metric-caption"><Clock3 size={13} /> {new Date(latest.capturedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} <span>·</span> comparação pronta</p>
+        <SnapshotMetric label="Seguidores" value={latest.followersCount} change={followerChange} />
+        <SnapshotMetric label="Seguindo" value={latest.followingCount} change={followingChange} />
+        <article className="metric-panel metric-panel--date">
+          <span className="metric-label">Última verificação</span>
+          <strong className="metric-date">{formatDate(latest.capturedAt)}</strong>
+          <span className="metric-delta">{new Date(latest.capturedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
         </article>
       </div>
       {(latest.truncated || latest.limitedByInstagram) && (
-        <div className="scan-limit-note"><Info size={15} /><div><strong>Esta verificação foi limitada</strong><p>{latest.limitedByInstagram ? 'O Instagram limitou quantos perfis desta conta podem ser vistos.' : 'O limite escolhido por lista foi atingido.'} Aumente o limite na próxima verificação para capturar mais perfis.</p></div></div>
+        <div className="scan-limit-note"><Info size={15} /><div><strong>Listas parciais</strong><p>{latest.limitedByInstagram ? 'O Instagram limitou quantos perfis desta conta podem ser vistos.' : 'O limite escolhido por lista foi atingido.'} Aumente o limite na próxima verificação.</p></div></div>
       )}
       <SnapshotComparison current={latest} previous={previous} currentLists={latestLists} previousLists={previousLists} onGoToHistory={onGoToHistory} />
-      <div className="local-data-note"><span className="local-data-note__icon"><Archive size={16} /></span><p><strong>Salvo no dispositivo</strong><span>Verificação de {formatDateTime(latest.capturedAt)} · {sourceLabel(latest)}</span></p><button className="text-button" onClick={onGoToHistory}>Ver sequência <span aria-hidden="true">→</span></button></div>
     </div>
   )
 }
@@ -635,34 +606,35 @@ function HistoryPage({
   const diff = oldLists && newLists ? compareSnapshots(newLists, oldLists) : null
   return (
     <div className="history-page">
-      <div className="page-intro">
-        <div><h2>Linha do tempo</h2><p>{count(snapshots.length)} {snapshots.length === 1 ? 'verificação guardada' : 'verificações guardadas'} para esta conta.</p></div>
-        <button className="button button--primary" onClick={onScan}><Plus size={16} /> Nova verificação</button>
-      </div>
       {snapshots.length >= 2 && (
         <section className="history-compare">
-          <div className="history-compare__top"><div className="section-heading-inline"><span className="section-icon"><ArrowLeftRight size={17} /></span><div><h2>Comparar duas verificações</h2><p>Escolha os registros que quer colocar lado a lado.</p></div></div><span className="compare-tag">DIFERENÇAS</span></div>
+          <div className="history-compare__top"><h2>Comparar verificações</h2></div>
           <div className="compare-selects">
-            <label><span>Verificação anterior</span><select value={older?.snapshotKey ?? ''} onChange={(event) => setOlderKey(event.target.value)}>{chronological.map((snapshot) => <option key={snapshot.snapshotKey} value={snapshot.snapshotKey}>{formatDateTime(snapshot.capturedAt)} · {count(snapshot.followersCount)} seguidores</option>)}</select></label>
+            <label><span>Anterior</span><select value={older?.snapshotKey ?? ''} onChange={(event) => setOlderKey(event.target.value)}>{chronological.map((snapshot) => <option key={snapshot.snapshotKey} value={snapshot.snapshotKey}>{formatDateTime(snapshot.capturedAt)} · {count(snapshot.followersCount)} seguidores</option>)}</select></label>
             <span className="compare-link"><ArrowLeftRight size={15} /></span>
-            <label><span>Verificação atual</span><select value={newer?.snapshotKey ?? ''} onChange={(event) => setNewerKey(event.target.value)}>{chronological.map((snapshot) => <option key={snapshot.snapshotKey} value={snapshot.snapshotKey}>{formatDateTime(snapshot.capturedAt)} · {count(snapshot.followersCount)} seguidores</option>)}</select></label>
+            <label><span>Atual</span><select value={newer?.snapshotKey ?? ''} onChange={(event) => setNewerKey(event.target.value)}>{chronological.map((snapshot) => <option key={snapshot.snapshotKey} value={snapshot.snapshotKey}>{formatDateTime(snapshot.capturedAt)} · {count(snapshot.followersCount)} seguidores</option>)}</select></label>
           </div>
-          {older && newer && older.snapshotKey === newer.snapshotKey ? <p className="comparison-select-error">Escolha duas verificações diferentes para ver as variações.</p> : null}
-          {older?.snapshotKey !== newer?.snapshotKey && !diff && <div className="history-diff-loading"><span className="spinner" /> Carregando listas salvas…</div>}
+          {older && newer && older.snapshotKey === newer.snapshotKey ? <p className="comparison-select-error">Escolha duas verificações diferentes.</p> : null}
+          {older?.snapshotKey !== newer?.snapshotKey && !diff && <div className="history-diff-loading"><span className="spinner" /> Carregando listas…</div>}
           {diff && older?.snapshotKey !== newer?.snapshotKey && (
             <div className="change-grid history-change-grid">
               <ChangeGroup title="Novos seguidores" icon={<ArrowDownLeft size={15} />} entries={diff.newFollowers} tone="positive" emptyLabel="Nenhum novo seguidor" />
-              <ChangeGroup title="Deixaram de aparecer" icon={<ArrowUpRight size={15} />} entries={diff.missingFollowers} tone="negative" emptyLabel="Nenhum perfil saiu da lista" />
-              <ChangeGroup title="Começou a seguir" icon={<ArrowUpRight size={15} />} entries={diff.newFollowing} tone="positive" emptyLabel="Nenhum perfil novo" />
-              <ChangeGroup title="Deixou de seguir" icon={<ArrowDownLeft size={15} />} entries={diff.stoppedFollowing} tone="negative" emptyLabel="Nenhuma mudança nessa lista" />
+              <ChangeGroup title="Saíram dos seguidores" icon={<ArrowUpRight size={15} />} entries={diff.missingFollowers} tone="negative" emptyLabel="Nenhuma saída" />
+              <ChangeGroup title="Passou a seguir" icon={<ArrowUpRight size={15} />} entries={diff.newFollowing} tone="positive" emptyLabel="Nenhum perfil novo" />
+              <ChangeGroup title="Deixou de seguir" icon={<ArrowDownLeft size={15} />} entries={diff.stoppedFollowing} tone="negative" emptyLabel="Nenhuma mudança" />
             </div>
           )}
-          <p className="comparison-footnote"><Info size={13} /> Uma diferença mostra o que mudou entre as verificações; ela não revela a razão da mudança.</p>
         </section>
       )}
       <section className="timeline-section">
-        <div className="timeline-section__header"><div><h2>Todas as verificações</h2><p>As listas completas ficam guardadas em cada registro.</p></div><span className="timeline-section__range"><Clock3 size={14} /> Mais recente primeiro</span></div>
-        {snapshots.length === 0 ? <div className="timeline-empty"><Archive size={22} /><strong>Nenhuma verificação ainda</strong><span>Faça a primeira verificação para iniciar seu histórico.</span><button className="button button--outline button--small" onClick={onScan}><ScanLine size={14} /> Verificar um perfil</button></div> : (
+        <div className="timeline-section__header"><h2>Verificações</h2>{snapshots.length > 0 && <span className="timeline-section__range">{count(snapshots.length)} {snapshots.length === 1 ? 'registro' : 'registros'}</span>}</div>
+        {snapshots.length === 0 ? (
+          <div className="timeline-empty">
+            <strong>Nenhuma verificação</strong>
+            <span>As verificações aparecem aqui depois da primeira leitura.</span>
+            <button className="button button--outline button--small" onClick={onScan}><ScanLine size={14} /> Nova verificação</button>
+          </div>
+        ) : (
           <div className="timeline-list">
             {[...snapshots].sort((a, b) => b.capturedAt - a.capturedAt).map((snapshot, index, ordered) => {
               const previousSnapshot = ordered[index + 1]
@@ -671,7 +643,6 @@ function HistoryPage({
               return (
                 <article className="timeline-row" key={snapshot.snapshotKey}>
                   <div className="timeline-row__date"><span className={`timeline-dot ${index === 0 ? 'is-current' : ''}`} /><time>{formatDate(snapshot.capturedAt)}</time><span>{new Date(snapshot.capturedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span></div>
-                  <div className="timeline-row__main"><strong>{index === 0 ? 'Verificação mais recente' : 'Registro de conexões'}</strong><span>{sourceLabel(snapshot)}</span></div>
                   <div className="timeline-row__counts"><span><UsersRound size={14} /> {count(snapshot.followersCount)} <small>seguidores</small></span><span><ArrowUpRight size={14} /> {count(snapshot.followingCount)} <small>seguindo</small></span></div>
                   <div className="timeline-row__delta">{followerDelta === null ? <span className="reference-pill">Referência inicial</span> : <><span className={followerDelta >= 0 ? 'delta-positive' : 'delta-negative'}>{followerDelta >= 0 ? '+' : '−'}{count(Math.abs(followerDelta))} seguidores</span><span className={followingDelta! >= 0 ? 'delta-positive' : 'delta-negative'}>{followingDelta! >= 0 ? '+' : '−'}{count(Math.abs(followingDelta!))} seguindo</span></>}</div>
                   <div className="timeline-actions">
@@ -725,10 +696,6 @@ function NetworkPage({
   if (!selectedLists) return <div className="network-loading"><span className="spinner spinner--large" /><span>Abrindo a lista salva…</span></div>
   return (
     <div className="network-page">
-      <div className="page-intro">
-        <div><h2>Pessoas nesta verificação</h2><p>Listas completas salvas para esta conta, em cada data registrada.</p></div>
-        <span className="network-capture-date"><CalendarDays size={14} /> {formatDate(selectedSnapshot.capturedAt)}</span>
-      </div>
       <section className="network-card">
         <div className="network-toolbar">
           <div className="network-toolbar__main">
@@ -736,22 +703,21 @@ function NetworkPage({
               <button role="tab" aria-selected={listType === 'followers'} className={listType === 'followers' ? 'is-active' : ''} onClick={() => { setListType('followers'); setSearchTerm('') }}>Seguidores <span>{count(selectedSnapshot.followersCount)}</span></button>
               <button role="tab" aria-selected={listType === 'following'} className={listType === 'following' ? 'is-active' : ''} onClick={() => { setListType('following'); setSearchTerm('') }}>Seguindo <span>{count(selectedSnapshot.followingCount)}</span></button>
             </div>
-            <label className="network-search"><Search size={15} /><input value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder="Buscar por @..." /></label>
+            <label className="network-search"><Search size={15} /><input value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder="Buscar @..." /></label>
           </div>
-          <label className="network-snapshot-picker"><span>LISTA DA VERIFICAÇÃO</span><select value={selectedSnapshot.snapshotKey} onChange={(event) => { setSearchTerm(''); onSelectSnapshot(event.target.value) }}>{snapshots.map((snapshot) => <option key={snapshot.snapshotKey} value={snapshot.snapshotKey}>{formatDateTime(snapshot.capturedAt)}</option>)}</select></label>
+          <label className="network-snapshot-picker"><span>Verificação</span><select value={selectedSnapshot.snapshotKey} onChange={(event) => { setSearchTerm(''); onSelectSnapshot(event.target.value) }}>{snapshots.map((snapshot) => <option key={snapshot.snapshotKey} value={snapshot.snapshotKey}>{formatDateTime(snapshot.capturedAt)}</option>)}</select></label>
         </div>
-        <div className="network-list-header"><span>PERFIL</span><span>ABRIR NO INSTAGRAM</span></div>
-        {filtered.length === 0 ? <div className="network-empty"><Search size={20} /><strong>{searchTerm ? 'Nenhum perfil encontrado' : 'Esta lista está vazia'}</strong><span>{searchTerm ? 'Tente buscar por outro nome.' : 'A verificação salva não contém perfis nesta lista.'}</span></div> : (
-          <div className="network-list-viewport" ref={listRef}>
+        {filtered.length === 0 ? <div className="network-empty"><Search size={20} /><strong>{searchTerm ? 'Nenhum perfil encontrado' : 'Esta lista está vazia'}</strong><span>{searchTerm ? 'Tente outro nome.' : 'Esta verificação não tem perfis nesta lista.'}</span></div> : (
+          <div className="network-list-viewport" ref={listRef} style={{ height: Math.min(620, Math.max(96, filtered.length * 48)) }}>
             <ul className="network-list" style={{ height: rowVirtualizer.getTotalSize() }}>
               {rowVirtualizer.getVirtualItems().map((virtualRow) => {
                 const handle = filtered[virtualRow.index]
-                return <li key={handle} style={{ transform: `translateY(${virtualRow.start}px)` }}><span className="network-index">{String(virtualRow.index + 1).padStart(2, '0')}</span><span className="mini-avatar">{handle.slice(0, 1).toUpperCase()}</span><span className="network-handle"><strong>@{handle}</strong><small>Na verificação de {formatDate(selectedSnapshot.capturedAt)}</small></span><a href={`https://www.instagram.com/${encodeURIComponent(handle)}/`} target="_blank" rel="noreferrer" aria-label={`Abrir @${handle} no Instagram`} className="network-external"><ArrowUpRight size={15} /></a></li>
+                return <li key={handle} style={{ transform: `translateY(${virtualRow.start}px)` }}><span className="network-handle">@{handle}</span><a href={`https://www.instagram.com/${encodeURIComponent(handle)}/`} target="_blank" rel="noreferrer" aria-label={`Abrir @${handle} no Instagram`} className="network-external"><ArrowUpRight size={15} /></a></li>
               })}
             </ul>
           </div>
         )}
-        <div className="network-footer"><span>Exibindo {count(filtered.length)} de {count(currentList.length)} perfis</span><span><LockKeyhole size={12} /> Lista armazenada localmente</span></div>
+        <div className="network-footer"><span>Exibindo {count(filtered.length)} de {count(currentList.length)} perfis</span></div>
       </section>
     </div>
   )
@@ -794,19 +760,19 @@ export default function App() {
       setAccounts(data.accounts)
       setSnapshots(data.snapshots)
       let saved = ''
-      try { saved = localStorage.getItem('fio.activeHandle') ?? '' } catch { /* A seleção pode permanecer só em memória. */ }
+      try { saved = localStorage.getItem('argos.activeHandle') ?? '' } catch { /* A seleção pode permanecer só em memória. */ }
       const nextHandle = data.accounts.some((account) => account.handle === saved) ? saved ?? '' : data.accounts[0]?.handle ?? ''
       setActiveHandle(nextHandle)
       setReady(true)
     }).catch(() => {
-      setNotice({ kind: 'error', message: 'Não consegui abrir o armazenamento local deste navegador.' })
+      setNotice({ kind: 'error', message: 'Não consegui abrir o arquivo de dados local. Verifique se a API do Argos está rodando.' })
       setReady(true)
     })
   }, [])
 
   useEffect(() => {
     if (activeHandle) {
-      try { localStorage.setItem('fio.activeHandle', activeHandle) } catch { /* O histórico funciona sem persistir a seleção. */ }
+      try { localStorage.setItem('argos.activeHandle', activeHandle) } catch { /* O histórico funciona sem persistir a seleção. */ }
     }
   }, [activeHandle])
 
@@ -831,7 +797,7 @@ export default function App() {
   const latest = activeSnapshots[0]
   const previous = activeSnapshots[1]
   const networkSnapshot = activeSnapshots.find((snapshot) => snapshot.snapshotKey === networkSnapshotKey) ?? latest
-  const pageTitle = view === 'overview' ? 'Painel' : view === 'history' ? 'Histórico' : 'Listas salvas'
+  const pageTitle = view === 'overview' ? 'Painel' : view === 'history' ? 'Histórico' : 'Listas'
 
   useEffect(() => {
     const historyNewer = activeSnapshots.find((snapshot) => snapshot.snapshotKey === newerKey) ?? activeSnapshots[0]
@@ -922,7 +888,7 @@ export default function App() {
     setConnectionError('')
     try {
       setConnection(await clearManualConnection())
-      setNotice({ kind: 'info', message: 'Sessão manual removida. O Fio voltou a procurar a sessão do Firefox.' })
+      setNotice({ kind: 'info', message: 'Sessão manual removida. O Argos voltou a procurar a sessão do Firefox.' })
     } catch (error) {
       setConnectionError(error instanceof ApiError ? error.message : 'Não consegui remover a sessão manual.')
     } finally {
@@ -993,7 +959,7 @@ export default function App() {
             const quotaExceeded = error instanceof DOMException && error.name === 'QuotaExceededError'
             setScanError(quotaExceeded
               ? 'O armazenamento local está cheio. Baixe um backup e libere espaço antes de verificar de novo.'
-              : 'A verificação terminou, mas não consegui salvar as listas neste navegador.')
+              : 'A verificação terminou, mas não consegui salvar as listas no arquivo local.')
           } finally {
             setScanning(false)
             setScanJobId('')
@@ -1031,7 +997,7 @@ export default function App() {
       const backup = await createBackup()
       const content = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' })
       const today = new Date().toISOString().slice(0, 10)
-      saveBlob(`fio-backup-${today}.json`, content)
+      saveBlob(`argos-backup-${today}.json`, content)
       setDataOpen(false)
       setNotice({ kind: 'success', message: 'Backup completo baixado.' })
     } catch {
@@ -1068,7 +1034,7 @@ export default function App() {
       setActiveHandle(nextHandle)
       setDataOpen(false)
       setView('overview')
-      setNotice({ kind: 'success', message: `O histórico de @${removedHandle} foi apagado deste navegador.` })
+      setNotice({ kind: 'success', message: `O histórico de @${removedHandle} foi apagado deste computador.` })
     } catch {
       setDataOpen(false)
       setNotice({ kind: 'error', message: `Não consegui apagar os dados de @${removedHandle}. Tente novamente.` })
@@ -1097,50 +1063,45 @@ export default function App() {
     <div className="app-shell">
       <aside className="sidebar">
         <a className="brand" href="#inicio" onClick={(event) => { event.preventDefault(); setView('overview') }}>
-          <span className="brand-mark"><span /><span /><span /></span>
-          <span className="brand-word">fio<span>.</span><small>HISTÓRICO DE CONEXÕES</small></span>
+          <span className="brand-mark" aria-hidden="true">A</span>
+          <span className="brand-word">Argos</span>
         </a>
-        <div className="account-switcher">
-          <span className="sidebar-label">CONTA ATIVA</span>
-          <label className="account-select-wrap">
-            <span className="account-avatar">{activeHandle ? activeHandle.slice(0, 1).toUpperCase() : <UserRound size={15} />}</span>
-            <select value={activeHandle} onChange={(event) => setAccount(event.target.value)} aria-label="Selecionar conta">
-              {accounts.length === 0 ? <option value="">Nenhuma conta</option> : accounts.map((account) => <option key={account.handle} value={account.handle}>@{account.handle}</option>)}
-            </select>
-            <ChevronDown size={14} />
-          </label>
-          <button className="add-account-button" onClick={beginScan}><Plus size={14} /> Verificar outro perfil</button>
-        </div>
+        {accounts.length > 0 && (
+          <div className="account-switcher">
+            <label className="account-select-wrap">
+              <span className="account-avatar">{activeHandle ? activeHandle.slice(0, 1).toUpperCase() : <UserRound size={15} />}</span>
+              <select value={activeHandle} onChange={(event) => setAccount(event.target.value)} aria-label="Selecionar conta">
+                {accounts.map((account) => <option key={account.handle} value={account.handle}>@{account.handle}</option>)}
+              </select>
+              <ChevronDown size={14} />
+            </label>
+          </div>
+        )}
         <nav className="primary-nav" aria-label="Navegação principal">
-          <span className="sidebar-label">VISÃO GERAL</span>
-          <button className={`nav-link ${view === 'overview' ? 'is-active' : ''}`} onClick={() => setView('overview')}><Activity size={17} /><span>Painel</span><span className="nav-link__indicator" /></button>
-          <button className={`nav-link ${view === 'history' ? 'is-active' : ''}`} onClick={goToHistory}><History size={17} /><span>Histórico</span>{activeSnapshots.length > 0 && <span className="nav-count">{count(activeSnapshots.length)}</span>}</button>
-          <button className={`nav-link ${view === 'network' ? 'is-active' : ''}`} onClick={goToNetwork}><UsersRound size={17} /><span>Listas salvas</span></button>
+          <button className={`nav-link ${view === 'overview' ? 'is-active' : ''}`} onClick={() => setView('overview')}><Activity size={16} /><span>Painel</span></button>
+          <button className={`nav-link ${view === 'history' ? 'is-active' : ''}`} onClick={goToHistory}><History size={16} /><span>Histórico</span>{activeSnapshots.length > 0 && <span className="nav-count">{count(activeSnapshots.length)}</span>}</button>
+          <button className={`nav-link ${view === 'network' ? 'is-active' : ''}`} onClick={goToNetwork}><UsersRound size={16} /><span>Listas</span></button>
         </nav>
         <div className="sidebar-bottom">
-          <div className="sidebar-status"><span className="sidebar-status__icon">{connection.connected ? <ShieldCheck size={16} /> : <WifiOff size={16} />}</span><div><strong>{connection.connected ? 'Sessão do Instagram' : 'Sem sessão ativa'}</strong><span>{connection.connected ? 'Pronta para verificar' : 'Conecte para verificar'}</span></div><span className={`online-dot ${connection.connected ? '' : 'is-offline'}`} /></div>
-          <button className="nav-link nav-link--subtle" onClick={openConnection}><PlugZap size={16} /><span>Conexão Instagram</span></button>
+          <button className="nav-link nav-link--subtle" onClick={openConnection}><PlugZap size={16} /><span>Conexão</span></button>
           <button className="nav-link nav-link--subtle" onClick={() => setDataOpen(true)}><HardDrive size={16} /><span>Dados e backup</span></button>
-          <button className="nav-link nav-link--subtle" onClick={() => setHelpOpen(true)}><CircleHelp size={16} /><span>Como funciona</span></button>
-          <div className="sidebar-version">FIO / LOCAL 1.0 <span>·</span> {connection.connected ? `SESSÃO ${connection.source === 'firefox' ? 'FIREFOX' : 'MANUAL'}` : 'SEM SESSÃO'}</div>
+          <button className="nav-link nav-link--subtle" onClick={() => setHelpOpen(true)}><CircleHelp size={16} /><span>Ajuda</span></button>
         </div>
       </aside>
       <main className="main-area">
         <header className="topbar">
-          <div className="breadcrumbs"><span>Fio</span><span className="breadcrumb-slash">/</span><strong>{pageTitle}</strong></div>
-          <div className="topbar-actions">
-            <span className="local-indicator"><span /> LOCAL</span>
-            <button className="button button--primary topbar-import" onClick={beginScan}><ScanLine size={15} /> Nova verificação</button>
+          <div className="topbar-title">
+            <h1>{pageTitle}</h1>
+            {activeHandle && <span>@{activeHandle}</span>}
           </div>
+          {accounts.length > 0 && <button className="button button--primary topbar-action" onClick={beginScan}><Plus size={15} /> Nova verificação</button>}
         </header>
-        {!ready ? <div className="loading-page"><span className="spinner spinner--large" /><p>Abrindo seu histórico local…</p></div> : (
+        {!ready ? <div className="loading-page"><span className="spinner spinner--large" /><p>Abrindo o arquivo local…</p></div> : (
           <div className="page-content">
             {notice && <div className={`notice notice--${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>{noticeIcon}<span>{notice.message}</span><button aria-label="Dispensar aviso" onClick={() => setNotice(null)}><X size={14} /></button></div>}
-            {!activeHandle && accounts.length > 0 && <div className="account-empty-state"><UserRound size={18} /><span>Selecione uma conta para abrir o histórico.</span><select value="" onChange={(event) => setAccount(event.target.value)}><option value="" disabled>Selecionar conta</option>{accounts.map((account) => <option key={account.handle} value={account.handle}>@{account.handle}</option>)}</select></div>}
             {view === 'overview' && <Overview latest={latest} previous={previous} latestLists={latest ? listsByKey[latest.snapshotKey] : undefined} previousLists={previous ? listsByKey[previous.snapshotKey] : undefined} onGoToHistory={goToHistory} onScan={beginScan} connection={connection} onOpenConnection={openConnection} />}
             {view === 'history' && <HistoryPage snapshots={activeSnapshots} olderKey={olderKey} newerKey={newerKey} setOlderKey={setOlderKey} setNewerKey={setNewerKey} lists={listsByKey} onOpenSnapshot={openSnapshotLists} onScan={beginScan} />}
             {view === 'network' && <NetworkPage snapshots={activeSnapshots} selectedKey={networkSnapshot?.snapshotKey ?? ''} selectedLists={networkSnapshot ? listsByKey[networkSnapshot.snapshotKey] : undefined} onSelectSnapshot={setNetworkSnapshotKey} onScan={beginScan} connection={connection} onOpenConnection={openConnection} />}
-            <footer className="page-footer"><span>Fio guarda somente o que você verifica.</span><span><LockKeyhole size={12} /> Privado · local · seu</span></footer>
           </div>
         )}
       </main>
@@ -1148,7 +1109,7 @@ export default function App() {
       <ConnectionDialog isOpen={connectionOpen} onClose={() => setConnectionOpen(false)} connection={connection} busy={connectionBusy} error={connectionError} onDetect={refreshConnection} onSaveManual={handleSaveManual} onClearManual={handleClearManual} />
       <HelpDialog isOpen={helpOpen} onClose={() => setHelpOpen(false)} onOpenConnection={openConnection} />
       <DataDialog isOpen={dataOpen} onClose={() => setDataOpen(false)} onExport={handleExport} onRestoreFile={handleRestore} onRemove={handleRemoveAccount} activeHandle={activeHandle} snapshotCount={activeSnapshots.length} accountsCount={accounts.length} backupInputRef={restoreInputRef} />
-      {restoreBusy && <div className="restore-overlay"><span className="spinner spinner--large" /><strong>Restaurando o backup…</strong><span>Seu histórico está sendo adicionado ao armazenamento local.</span></div>}
+      {restoreBusy && <div className="restore-overlay"><span className="spinner spinner--large" /><strong>Restaurando o backup…</strong><span>As verificações estão sendo adicionadas ao arquivo local.</span></div>}
     </div>
   )
 }

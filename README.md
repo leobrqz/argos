@@ -1,6 +1,6 @@
-# Fio
+# Argos
 
-Painel local para acompanhar as listas de seguidores e seguindo de qualquer perfil público do Instagram. O Fio faz uma verificação ao vivo usando a sessão do Instagram já aberta no Firefox, guarda cada resultado no navegador e mostra o que mudou entre verificações.
+Painel local para acompanhar as listas de seguidores e seguindo de perfis públicos do Instagram. O Argos faz uma verificação ao vivo usando a sessão do Instagram aberta no Firefox, guarda cada resultado em um arquivo local e mostra o que mudou entre verificações.
 
 ## Executar
 
@@ -12,7 +12,7 @@ npm run setup
 npm run dev
 ```
 
-`npm run setup` instala o Firefox usado pelo Playwright (apenas na primeira vez). `npm run dev` sobe a API local em `http://127.0.0.1:8787` e a interface em `http://localhost:5173`.
+`npm run setup` instala o Firefox usado pelo Playwright (apenas na primeira vez). `npm run dev` sobe a API em `http://127.0.0.1:8787` e a interface em `http://localhost:5173` (porta fixa).
 
 Para produção local:
 
@@ -21,7 +21,7 @@ npm run build
 npm start
 ```
 
-Nesse modo a interface é servida pela própria API em `http://127.0.0.1:8787`.
+A interface fica em `http://127.0.0.1:8787`. Para acompanhar a verificação com o navegador visível, rode `ARGOS_HEADLESS=0 npm start` ou `ARGOS_HEADLESS=0 npm run dev`.
 
 Verificações automatizadas:
 
@@ -32,38 +32,41 @@ npm test
 ## Conectar o Instagram
 
 1. Abra `instagram.com` no Firefox e confirme que você está logado.
-2. No Fio, abra **Conexão Instagram** e clique em **Verificar o Firefox de novo**.
-3. Se o Fio não encontrar o perfil do Firefox, cole o valor do cookie `sessionid` em **Usar sessionid manualmente**.
+2. No Argos, abra **Conexão** e clique em **Verificar o Firefox de novo**.
+3. Se o Argos não encontrar a sessão, cole o cookie `sessionid` em **Usar sessionid manualmente**.
 
-A sessão é lida localmente. Com a sessão manual, o cookie fica em `data/session.json`; o perfil de automação do Playwright fica em `data/playwright-profile`. Nada é enviado para outro serviço.
+A sessão é lida localmente. A sessão manual fica em `data/session.json`; o perfil do navegador de automação fica em `data/playwright-profile`. Nada é enviado para outro serviço.
 
 ## Fazer uma verificação
 
 1. Clique em **Nova verificação**.
 2. Informe o `@`, o nome de usuário ou o link do perfil.
-3. Escolha o limite por lista (1.000 a 50.000 perfis).
+3. Escolha o limite por lista.
 4. Aguarde a leitura das duas listas. O Instagram entrega os resultados em páginas de 50 perfis.
-5. O Fio salva a verificação no IndexedDB e compara automaticamente com a anterior.
+5. O Argos salva a verificação e compara automaticamente com a anterior.
 
-Perfis públicos funcionam sem seguir a conta. Perfis privados só podem ser lidos se a conta conectada já seguir o perfil. O Instagram também pode limitar listas muito grandes, mesmo para perfis públicos; nesse caso a verificação é salva como parcial e o painel avisa.
+Perfis públicos funcionam sem seguir a conta. Perfis privados só podem ser lidos se a conta conectada já seguir o perfil. O Instagram também pode limitar listas muito grandes; nesse caso a verificação é salva como parcial e o painel avisa.
 
-O Fio não publica nada, não envia mensagens e não executa ações no perfil. A automação é feita em um Firefox local controlado pelo Playwright. Use com moderação: leituras muito frequentes podem ser temporariamente bloqueadas pelo Instagram.
+O Argos não publica nada, não envia mensagens e não executa ações no perfil. A automação roda em um Firefox local controlado pelo Playwright. Use com moderação: leituras muito frequentes podem ser temporariamente bloqueadas pelo Instagram.
 
 ## Dados e backups
 
-Perfis, verificações e listas ficam no IndexedDB deste navegador. Use **Dados e backup → Baixar backup completo** para guardar uma cópia JSON; **Restaurar um backup** adiciona as verificações ao histórico atual. Apagar um perfil remove todas as verificações dele deste navegador.
+Perfis, verificações e listas ficam em `data/argos.db`, um banco SQLite local. Reiniciar o servidor, trocar a porta da interface ou fechar o navegador não apaga o histórico.
 
-O armazenamento é separado por navegador e endereço local. Limpar os dados do site pode remover o histórico; mantenha um backup em outro local para recuperação.
+Use **Dados e backup → Baixar backup** para guardar uma cópia JSON. **Restaurar um backup** adiciona as verificações ao histórico atual sem substituir os dados existentes.
+
+Na primeira execução desta versão, o Argos tenta importar automaticamente um histórico antigo salvo no IndexedDB do navegador (`fio-social-archive`) quando o arquivo local ainda está vazio. Backups exportados pela versão anterior (`fio-local-backup`) também continuam aceitos.
 
 ## Estrutura
 
 - `server/index.mjs` — API local, fila de verificações e arquivos estáticos de produção.
+- `server/archive-store.mjs` — banco SQLite com perfis, verificações e listas.
 - `server/instagram.mjs` — automação Playwright e paginação das listas.
 - `server/firefox-session.mjs` — leitura local dos cookies do Firefox.
 - `server/session-store.mjs` — sessão manual opcional em `data/session.json`.
 - `server/scan-core.mjs` — normalização, extração de perfil e paginação testável.
 - `src/api.ts` — cliente da API local.
 - `src/relationships.ts` — normalização de `@`, links e listas.
-- `src/db.ts` — persistência local, backups e remoção de perfis com Dexie/IndexedDB.
-- `src/App.tsx` — painel, comparações, histórico, listas e diálogos de verificação/conexão.
-- `src/styles.css` — interface responsiva e estados visuais.
+- `src/db.ts` — cliente do arquivo local, backup e migração do histórico antigo.
+- `src/App.tsx` — painel, comparações, histórico, listas e diálogos.
+- `src/styles.css` — interface responsiva.

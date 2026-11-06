@@ -1,37 +1,35 @@
-# Fio design system
+# Argos design system
 
 ## Direction
 
-Fio is a personal connection ledger. The interface treats each verification as a dated record: current totals sit together in a compact register, changes are grouped by relationship, and earlier lists remain reachable through the timeline. The archive metaphor comes from the user's need to retain and compare actual snapshots; it does not imply publishing or interacting with profiles.
+Argos is a quiet local ledger. Each verification is a dated record; current totals share one compact register, changes are grouped by relationship, and earlier lists stay reachable through history. The interface borrows the restraint of desktop tools: a graphite rail, white surfaces, one clear action per context, and no decorative metadata.
 
 ## Color
 
-- Canvas `#f4f5f0`; paper `#fbfcf8`; raised paper `#ffffff`.
-- Main ink `#1d2a23`; supporting ink `#3c4b41`; quiet text `#758078`.
-- Sidebar forest `#1b2922`, with `#25352c` for its selected navigation state.
-- Archive green `#50795d`; deep action green `#31583d`; pale green `#edf4ee`.
-- Clay red `#a95f4b` and pale clay `#f8efeb` mark removals.
-- Hairline `#e1e6df`; stronger hairline `#cfd7ce`.
-- Warm sand `#fbf7ef` marks partial lists and missing sessions without competing with the clay removal state.
+- Canvas `#f7f7f8`; surface `#ffffff`; soft surface `#fafafa`.
+- Sidebar `#111214`; hover `#1a1b1e`; selected `#24262a`.
+- Main ink `#17181b`; supporting ink `#404248`; quiet text `#6f7278`; faint text `#9b9da3`.
+- Hairline `#e7e8ea`; stronger hairline `#d5d7db`.
+- Action buttons are graphite `#1a1b1e`, not colored.
+- Archive green `#2f6a4a` marks positive changes and active comparison state.
+- Clay red `#b04f3c` marks removals. Sand `#faf6ee` marks partial lists and missing sessions.
 
-Use green for additions and active/archive state, clay for removals, sand for caution, and neutral ink for stored facts. Color supplements text and shape labels; it never carries the only state cue.
+Color supplements text and shape labels; it never carries the only state cue. The UI stays monochrome except for data semantics.
 
 ## Typography
 
-DM Sans Variable is bundled with the app so the interface does not request fonts from a third party. Headings use a compact weight and restrained negative tracking. Relationship handles and counts use tabular numerals where they are compared. Uppercase tracking is reserved for nonessential navigation and archive metadata.
+DM Sans Variable is bundled with the app. Body copy is 12–13px, page titles 15px, card titles 14px, and metric values 34px. Headings use restrained negative tracking. Uppercase tracking and micro-labels are not used for decoration. Counts and dates use tabular numerals.
 
 ## Composition and interaction
 
-- A fixed forest rail holds account selection and the three work areas. On small screens it becomes a compact top band.
-- The latest verification reads as one ruled register rather than separate metric cards. Date, follower count and following count share one surface.
-- Change groups are data columns separated by hairlines. The timeline is a chronological ledger; the network view is a searchable, virtualized list.
-- Verification, connection, help and backup recovery use dialogs because reading a profile or entering a session needs a focused task. Dialogs support keyboard focus, Escape, explicit actions, and internal scrolling on short viewports.
-- A connection card uses linked status text and a small dot so a missing session is visible without relying on color.
-- Verification progress uses a single animated bar, live follower/following counters and a plain-language note that the local browser is paging through results.
-- Partial-result notices explain whether the chosen limit or Instagram truncated the list, and repeat the remedy instead of showing a raw warning code.
-- Borders define surfaces. Elevation is reserved for the dialog. No gradient, decorative blur, or external media is used.
-- Motion is limited to dialog entry, the indeterminate verification bar, list feedback, and a small spinner while work is in progress. Reduced-motion preferences remove transitions.
+- A fixed 232px graphite rail holds the brand, account selector, three work areas (Painel, Histórico, Listas) and utility actions at the bottom. On small screens it becomes a compact top band.
+- The top bar shows the current page and account, with a single primary action at the right. Pages do not repeat that action.
+- The overview is a metrics register followed by a changes card. The first verification explains that it becomes the reference; later verifications group additions and removals into four columns.
+- History pairs two dated selects with the same change columns, then lists every verification. The lists view is a searchable, virtualized register of handles.
+- Empty states are centered text with one primary action and no illustration.
+- Dialogs are focused tasks with internal scrolling and keyboard focus on open. Progress is a single indeterminate bar with live counters.
+- Borders define surfaces. Elevation is reserved for dialogs. Motion is limited to dialog entry, the progress bar, and small spinners. Reduced-motion preferences remove transitions.
 
 ## Responsive and accessible behavior
 
-Desktop preserves the archive rail and dense comparison grid. Tablet reduces the comparison columns. Mobile turns navigation into a top band, stacks the lists and keeps verification, search, history, session setup and backup available. Focus rings, text labels, confirmation for account deletion, status notices, tabular counts, and reduced-motion support are part of the system.
+Desktop keeps the rail and dense data columns. Tablet reduces the comparison columns and hides secondary deltas. Mobile turns the rail into a two-row top band, stacks metrics, collapses change groups, compresses list rows, and turns dialogs into bottom sheets. Focus rings, text labels, confirmation for account deletion, status notices, tabular counts, and reduced-motion support are part of the system.

@@ -111,7 +111,7 @@ async function fetchConnectionsPage(page, userId, kind, maxId, { onWait } = {}) 
   throw new ScanError('instagram_error', 'Não consegui ler a lista de conexões do Instagram.')
 }
 
-export async function scanInstagram({ username, limit, cookies, onProgress, headless = process.env.FIO_HEADLESS !== '0' }) {
+export async function scanInstagram({ username, limit, cookies, onProgress, headless = process.env.ARGOS_HEADLESS !== '0' && process.env.FIO_HEADLESS !== '0' }) {
   if (!cookies?.some((cookie) => cookie.name === 'sessionid')) {
     throw new ScanError('no_session', 'Nenhuma sessão do Instagram foi encontrada. Entre no Instagram pelo Firefox e tente de novo.')
   }

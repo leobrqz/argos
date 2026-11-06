@@ -1,0 +1,9 @@
+node_modules/
+dist/
+data/
+.impeccable/review/
+.impeccable/build/
+.impeccable/mocks/
+.impeccable/decision/
+*.local
+*.tsbuildinfo

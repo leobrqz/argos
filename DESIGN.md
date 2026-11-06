@@ -30,6 +30,7 @@ DM Sans Variable is bundled with the app. Body copy is 12–13px, page titles 15
 - The top bar shows the current page and account, with a single primary action at the right. Pages do not repeat that action.
 - The overview is a metrics register followed by a changes card. The first verification explains that it becomes the reference; later verifications group additions and removals into four columns.
 - History pairs two dated selects with the same change columns, then lists every verification. The lists view starts as a global analysis index sorted by recency, with profile and day filters; selecting an entry opens the searchable, virtualized register of handles.
+- Perfis shows one card per monitored account: latest verification, follower and following totals with deltas, and verification count. Clicking a card switches the active profile and opens its dashboard. The account selector remains available in the rail.
 - The primary "Nova verificação" action lives in the sidebar on desktop, directly below the brand, in muted brick red. On mobile it moves to the top bar.
 - Empty states are centered text with one primary action and no illustration.
 - Dialogs are focused tasks with internal scrolling and keyboard focus on open. Progress is a single indeterminate bar with live counters.

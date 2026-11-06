@@ -25,6 +25,7 @@ import {
   ShieldCheck,
   Trash2,
   UserRound,
+  Users,
   UsersRound,
   WifiOff,
   X,
@@ -54,7 +55,7 @@ import {
   type ScanProgress,
 } from './api'
 
-type View = 'overview' | 'history' | 'network'
+type View = 'overview' | 'profiles' | 'history' | 'network'
 type Notice = { kind: 'success' | 'error' | 'info'; message: string }
 const numberFormatter = new Intl.NumberFormat('pt-BR')
 const initialProgress: ScanProgress = { stage: 'starting', followers: 0, following: 0, message: 'Preparando a verificação…' }
@@ -233,16 +234,20 @@ function EmptyWorkspace({
   onScan,
   connection,
   onOpenConnection,
+  title = 'Nenhuma verificação ainda',
+  description = 'Leia seguidores e seguindo de um perfil do Instagram. As listas ficam salvas neste computador e são comparadas a cada nova verificação.',
 }: {
   onScan: () => void
   connection: ConnectionStatus
   onOpenConnection: () => void
+  title?: string
+  description?: string
 }) {
   return (
     <section className="empty-workspace">
       <img className="empty-workspace__logo" src="/argos-logo.svg" alt="" aria-hidden="true" draggable={false} />
-      <h2>Nenhuma verificação ainda</h2>
-      <p>Leia seguidores e seguindo de um perfil do Instagram. As listas ficam salvas neste computador e são comparadas a cada nova verificação.</p>
+      <h2>{title}</h2>
+      <p>{description}</p>
       <div className="empty-workspace__actions">
         {connection.connected
           ? <button className="button button--accent" onClick={onScan}><Plus size={16} /> Nova verificação</button>
@@ -594,6 +599,70 @@ function Overview({
   )
 }
 
+function ProfilesPage({
+  accounts,
+  snapshots,
+  onOpenProfile,
+  onScan,
+  connection,
+  onOpenConnection,
+}: {
+  accounts: ProfileAccount[]
+  snapshots: Snapshot[]
+  onOpenProfile: (handle: string) => void
+  onScan: () => void
+  connection: ConnectionStatus
+  onOpenConnection: () => void
+}) {
+  const profiles = useMemo(() => accounts.map((account) => {
+    const history = snapshots
+      .filter((snapshot) => snapshot.accountHandle === account.handle)
+      .sort((a, b) => b.capturedAt - a.capturedAt)
+    return { account, history, latest: history[0], previous: history[1] }
+  }).sort((a, b) => (b.latest?.capturedAt ?? 0) - (a.latest?.capturedAt ?? 0)), [accounts, snapshots])
+
+  if (profiles.length === 0) {
+    return <EmptyWorkspace onScan={onScan} connection={connection} onOpenConnection={onOpenConnection} title="Nenhum perfil acompanhado" description="Faça a primeira verificação para começar a acompanhar um perfil." />
+  }
+
+  return (
+    <div className="profiles-page">
+      {profiles.map(({ account, history, latest, previous }) => {
+        const followerDelta = latest && previous ? latest.followersCount - previous.followersCount : null
+        const followingDelta = latest && previous ? latest.followingCount - previous.followingCount : null
+        return (
+          <button type="button" className="profile-card" key={account.handle} onClick={() => onOpenProfile(account.handle)}>
+            <span className="profile-card__top">
+              <span className="profile-card__avatar">{account.handle.slice(0, 1).toUpperCase()}</span>
+              <span className="profile-card__identity">
+                <strong>@{account.handle}</strong>
+                <small>{latest ? `Atualizado em ${formatDate(latest.capturedAt)} · ${formatTime(latest.capturedAt)}` : 'Nenhuma verificação ainda'}</small>
+              </span>
+              <ChevronRight size={16} className="profile-card__chevron" />
+            </span>
+            <span className="profile-card__metrics">
+              <span className="profile-metric">
+                <span className="profile-metric__label">Seguidores</span>
+                <strong>{count(latest?.followersCount ?? 0)}</strong>
+                <span className={`profile-metric__delta ${followerDelta === null ? '' : followerDelta > 0 ? 'is-up' : followerDelta < 0 ? 'is-down' : ''}`}>{followerDelta === null ? 'Referência inicial' : followerDelta === 0 ? 'Sem mudança' : `${followerDelta > 0 ? '+' : '−'}${count(Math.abs(followerDelta))} desde a última`}</span>
+              </span>
+              <span className="profile-metric">
+                <span className="profile-metric__label">Seguindo</span>
+                <strong>{count(latest?.followingCount ?? 0)}</strong>
+                <span className={`profile-metric__delta ${followingDelta === null ? '' : followingDelta > 0 ? 'is-up' : followingDelta < 0 ? 'is-down' : ''}`}>{followingDelta === null ? 'Referência inicial' : followingDelta === 0 ? 'Sem mudança' : `${followingDelta > 0 ? '+' : '−'}${count(Math.abs(followingDelta))} desde a última`}</span>
+              </span>
+            </span>
+            <span className="profile-card__footer">
+              <span>{count(history.length)} {history.length === 1 ? 'verificação' : 'verificações'}</span>
+              <span className="profile-card__open">Abrir painel <span aria-hidden="true">→</span></span>
+            </span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 function HistoryPage({
   snapshots,
   olderKey,
@@ -903,16 +972,21 @@ export default function App() {
   const latest = activeSnapshots[0]
   const previous = activeSnapshots[1]
   const networkSnapshot = networkSnapshotKey ? activeSnapshots.find((snapshot) => snapshot.snapshotKey === networkSnapshotKey) : undefined
-  const pageTitle = view === 'overview' ? 'Painel' : view === 'history' ? 'Histórico' : 'Listas'
+  const pageTitle = view === 'overview' ? 'Painel' : view === 'profiles' ? 'Perfis' : view === 'history' ? 'Histórico' : 'Listas'
+  const topbarContext = view === 'profiles'
+    ? `${count(accounts.length)} ${accounts.length === 1 ? 'acompanhado' : 'acompanhados'}`
+    : activeHandle ? `@${activeHandle}` : ''
 
   useEffect(() => {
     const historyNewer = activeSnapshots.find((snapshot) => snapshot.snapshotKey === newerKey) ?? activeSnapshots[0]
     const historyOlder = activeSnapshots.find((snapshot) => snapshot.snapshotKey === olderKey) ?? activeSnapshots[1]
-    const keys = view === 'history'
-      ? [historyOlder?.snapshotKey, historyNewer?.snapshotKey]
-      : view === 'network'
-        ? [networkSnapshot?.snapshotKey]
-        : [latest?.snapshotKey, previous?.snapshotKey]
+    const keys = view === 'profiles'
+      ? []
+      : view === 'history'
+        ? [historyOlder?.snapshotKey, historyNewer?.snapshotKey]
+        : view === 'network'
+          ? [networkSnapshot?.snapshotKey]
+          : [latest?.snapshotKey, previous?.snapshotKey]
     const missing = [...new Set(keys.filter((key): key is string => Boolean(key) && !listsByKey[key!]))]
     if (missing.length === 0) return
 
@@ -1191,6 +1265,7 @@ export default function App() {
         )}
         <nav className="primary-nav" aria-label="Navegação principal">
           <button className={`nav-link ${view === 'overview' ? 'is-active' : ''}`} onClick={() => setView('overview')}><Activity size={16} /><span>Painel</span></button>
+          <button className={`nav-link ${view === 'profiles' ? 'is-active' : ''}`} onClick={() => setView('profiles')}><Users size={16} /><span>Perfis</span></button>
           <button className={`nav-link ${view === 'history' ? 'is-active' : ''}`} onClick={goToHistory}><History size={16} /><span>Histórico</span>{activeSnapshots.length > 0 && <span className="nav-count">{count(activeSnapshots.length)}</span>}</button>
           <button className={`nav-link ${view === 'network' ? 'is-active' : ''}`} onClick={goToNetwork}><UsersRound size={16} /><span>Listas</span></button>
         </nav>
@@ -1204,7 +1279,7 @@ export default function App() {
         <header className="topbar">
           <div className="topbar-title">
             <h1>{pageTitle}</h1>
-            {activeHandle && <span>@{activeHandle}</span>}
+            {topbarContext && <span>{topbarContext}</span>}
           </div>
           {accounts.length > 0 && <button className="button button--accent topbar-action" onClick={beginScan}><Plus size={15} /> Nova verificação</button>}
         </header>
@@ -1212,6 +1287,7 @@ export default function App() {
           <div className="page-content">
             {notice && <div className={`notice notice--${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>{noticeIcon}<span>{notice.message}</span><button aria-label="Dispensar aviso" onClick={() => setNotice(null)}><X size={14} /></button></div>}
             {view === 'overview' && <Overview latest={latest} previous={previous} latestLists={latest ? listsByKey[latest.snapshotKey] : undefined} previousLists={previous ? listsByKey[previous.snapshotKey] : undefined} onGoToHistory={goToHistory} onScan={beginScan} connection={connection} onOpenConnection={openConnection} />}
+            {view === 'profiles' && <ProfilesPage accounts={accounts} snapshots={snapshots} onOpenProfile={setAccount} onScan={beginScan} connection={connection} onOpenConnection={openConnection} />}
             {view === 'history' && <HistoryPage snapshots={activeSnapshots} olderKey={olderKey} newerKey={newerKey} setOlderKey={setOlderKey} setNewerKey={setNewerKey} lists={listsByKey} onOpenSnapshot={openSnapshotLists} onScan={beginScan} />}
             {view === 'network' && <NetworkPage snapshots={snapshots} selectedKey={networkSnapshot?.snapshotKey ?? ''} selectedLists={networkSnapshot ? listsByKey[networkSnapshot.snapshotKey] : undefined} onSelectSnapshot={openSnapshotLists} onBack={() => setNetworkSnapshotKey('')} onScan={beginScan} connection={connection} onOpenConnection={openConnection} />}
           </div>

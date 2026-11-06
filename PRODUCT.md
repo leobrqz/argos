@@ -33,6 +33,7 @@ The user keeps an Instagram session active in Firefox, enters a handle or profil
 - Save every verification in a local SQLite archive and compare it with the previous or another selected verification.
 - Show additions, removals, current lists, verification history and partial-result warnings; export and restore a local backup.
 - Provide a global analysis index ordered by recency, filterable by profile and day, with drill-down into each verification's follower and following lists.
+- Provide a profiles overview listing every monitored account with its latest verification, current counts, deltas and verification count, while keeping the account selector available.
 - Import a legacy browser archive automatically when the local file is empty, and accept backups from the previous app version.
 - Distinguish a partial list caused by the chosen limit from a list limited by Instagram itself.
 - Do not publish content, send messages, or perform actions on the inspected profile. Reading very large lists or reading too frequently may be temporarily rate-limited by Instagram.

@@ -4,11 +4,13 @@ import type { KeyboardEvent, ReactNode } from 'react'
 import {
   Activity,
   ArrowDownLeft,
+  ArrowLeft,
   ArrowLeftRight,
   ArrowUpRight,
   Archive,
   Check,
   ChevronDown,
+  ChevronRight,
   CircleHelp,
   Download,
   HardDrive,
@@ -85,6 +87,15 @@ function formatShortDateTime(timestamp: number): string {
 
 function count(value: number): string {
   return numberFormatter.format(value)
+}
+
+function formatTime(timestamp: number): string {
+  return new Date(timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+}
+
+function dayKey(timestamp: number): string {
+  const date = new Date(timestamp)
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
 function formatExpiry(timestamp: number | null): string {
@@ -234,7 +245,7 @@ function EmptyWorkspace({
       <p>Leia seguidores e seguindo de um perfil do Instagram. As listas ficam salvas neste computador e são comparadas a cada nova verificação.</p>
       <div className="empty-workspace__actions">
         {connection.connected
-          ? <button className="button button--primary" onClick={onScan}><Plus size={16} /> Nova verificação</button>
+          ? <button className="button button--accent" onClick={onScan}><Plus size={16} /> Nova verificação</button>
           : <button className="button button--primary" onClick={onOpenConnection}><PlugZap size={15} /> Conectar Instagram</button>}
       </div>
     </section>
@@ -338,6 +349,10 @@ function ScanDialog({
             <label className="field-label" htmlFor="scan-limit">Limite por lista</label>
             <div className="scan-limit-row">
               <select id="scan-limit" value={limit} onChange={(event) => setLimit(Number(event.target.value))} disabled={scanning}>
+                <option value={100}>100 perfis</option>
+                <option value={200}>200 perfis</option>
+                <option value={300}>300 perfis</option>
+                <option value={500}>500 perfis</option>
                 <option value={1000}>1.000 perfis</option>
                 <option value={5000}>5.000 perfis</option>
                 <option value={10000}>10.000 perfis</option>
@@ -664,6 +679,7 @@ function NetworkPage({
   selectedKey,
   selectedLists,
   onSelectSnapshot,
+  onBack,
   onScan,
   connection,
   onOpenConnection,
@@ -672,15 +688,104 @@ function NetworkPage({
   selectedKey: string
   selectedLists: SnapshotLists | undefined
   onSelectSnapshot: (key: string) => void
+  onBack: () => void
   onScan: () => void
   connection: ConnectionStatus
   onOpenConnection: () => void
 }) {
+  const [profileFilter, setProfileFilter] = useState('all')
+  const [dayFilter, setDayFilter] = useState('all')
+  const sorted = useMemo(() => [...snapshots].sort((a, b) => b.capturedAt - a.capturedAt), [snapshots])
+  const selectedSnapshot = selectedKey ? sorted.find((snapshot) => snapshot.snapshotKey === selectedKey) : undefined
+  const profiles = useMemo(() => [...new Set(sorted.map((snapshot) => snapshot.accountHandle))].sort(), [sorted])
+  const days = useMemo(() => {
+    const found = new Map<string, number>()
+    for (const snapshot of sorted) {
+      const key = dayKey(snapshot.capturedAt)
+      if (!found.has(key)) found.set(key, snapshot.capturedAt)
+    }
+    return [...found.entries()].map(([key, timestamp]) => ({ key, timestamp })).sort((a, b) => b.timestamp - a.timestamp)
+  }, [sorted])
+  const filtered = useMemo(() => sorted.filter((snapshot) => (
+    (profileFilter === 'all' || snapshot.accountHandle === profileFilter)
+    && (dayFilter === 'all' || dayKey(snapshot.capturedAt) === dayFilter)
+  )), [dayFilter, profileFilter, sorted])
+
+  if (selectedSnapshot) {
+    if (!selectedLists) {
+      return (
+        <div className="network-loading">
+          <button className="text-button network-back" onClick={onBack}><ArrowLeft size={14} /> Todas as análises</button>
+          <span className="spinner spinner--large" />
+          <span>Abrindo a lista salva…</span>
+        </div>
+      )
+    }
+    return <SnapshotListView snapshot={selectedSnapshot} lists={selectedLists} onBack={onBack} />
+  }
+
+  if (sorted.length === 0) return <EmptyWorkspace onScan={onScan} connection={connection} onOpenConnection={onOpenConnection} />
+
+  const clearFilters = () => {
+    setProfileFilter('all')
+    setDayFilter('all')
+  }
+
+  return (
+    <div className="archive-page">
+      <section className="archive-card">
+        <div className="archive-toolbar">
+          <div>
+            <h2>Análises</h2>
+            <p>{count(filtered.length)} de {count(sorted.length)} {sorted.length === 1 ? 'verificação' : 'verificações'}</p>
+          </div>
+          <div className="archive-filters">
+            <label><span>Perfil</span><select value={profileFilter} onChange={(event) => setProfileFilter(event.target.value)}><option value="all">Todos os perfis</option>{profiles.map((profile) => <option key={profile} value={profile}>@{profile}</option>)}</select></label>
+            <label><span>Dia</span><select value={dayFilter} onChange={(event) => setDayFilter(event.target.value)}><option value="all">Todos os dias</option>{days.map((day) => <option key={day.key} value={day.key}>{formatDate(day.timestamp)}</option>)}</select></label>
+          </div>
+        </div>
+        {filtered.length === 0 ? (
+          <div className="archive-empty">
+            <strong>Nenhuma análise encontrada</strong>
+            <span>Ajuste os filtros para ver outras verificações.</span>
+            <button className="text-button" onClick={clearFilters}>Limpar filtros</button>
+          </div>
+        ) : (
+          <div className="archive-list">
+            {filtered.map((snapshot) => (
+              <button type="button" className="archive-row" key={snapshot.snapshotKey} onClick={() => onSelectSnapshot(snapshot.snapshotKey)}>
+                <span className="archive-row__avatar">{snapshot.accountHandle.slice(0, 1).toUpperCase()}</span>
+                <span className="archive-row__main">
+                  <strong>@{snapshot.accountHandle}</strong>
+                  <small>{formatDate(snapshot.capturedAt)} · {formatTime(snapshot.capturedAt)}</small>
+                </span>
+                <span className="archive-row__counts">
+                  <span><UsersRound size={14} /> {count(snapshot.followersCount)} <small>seguidores</small></span>
+                  <span><ArrowUpRight size={14} /> {count(snapshot.followingCount)} <small>seguindo</small></span>
+                </span>
+                <span className="archive-row__open"><ChevronRight size={16} /></span>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  )
+}
+
+function SnapshotListView({
+  snapshot,
+  lists,
+  onBack,
+}: {
+  snapshot: Snapshot
+  lists: SnapshotLists
+  onBack: () => void
+}) {
   const [listType, setListType] = useState<'followers' | 'following'>('followers')
   const [searchTerm, setSearchTerm] = useState('')
   const listRef = useRef<HTMLDivElement>(null)
-  const selectedSnapshot = snapshots.find((snapshot) => snapshot.snapshotKey === selectedKey) ?? snapshots[0]
-  const currentList = selectedLists ? selectedLists[listType] : []
+  const currentList = lists[listType]
   const filtered = useMemo(() => {
     const query = searchTerm.trim().toLowerCase().replace(/^@/, '')
     return query ? currentList.filter((handle) => handle.includes(query)) : currentList
@@ -688,24 +793,25 @@ function NetworkPage({
   const rowVirtualizer = useVirtualizer({
     count: filtered.length,
     getScrollElement: () => listRef.current,
-    estimateSize: () => 52,
+    estimateSize: () => 48,
     overscan: 12,
   })
 
-  if (!selectedSnapshot) return <EmptyWorkspace onScan={onScan} connection={connection} onOpenConnection={onOpenConnection} />
-  if (!selectedLists) return <div className="network-loading"><span className="spinner spinner--large" /><span>Abrindo a lista salva…</span></div>
   return (
     <div className="network-page">
       <section className="network-card">
+        <div className="network-card__head">
+          <button className="text-button" onClick={onBack}><ArrowLeft size={14} /> Todas as análises</button>
+          <div className="network-card__identity"><strong>@{snapshot.accountHandle}</strong><span>{formatDateTime(snapshot.capturedAt)}</span></div>
+        </div>
         <div className="network-toolbar">
           <div className="network-toolbar__main">
             <div className="segmented-control" role="tablist" aria-label="Tipo de conexão">
-              <button role="tab" aria-selected={listType === 'followers'} className={listType === 'followers' ? 'is-active' : ''} onClick={() => { setListType('followers'); setSearchTerm('') }}>Seguidores <span>{count(selectedSnapshot.followersCount)}</span></button>
-              <button role="tab" aria-selected={listType === 'following'} className={listType === 'following' ? 'is-active' : ''} onClick={() => { setListType('following'); setSearchTerm('') }}>Seguindo <span>{count(selectedSnapshot.followingCount)}</span></button>
+              <button role="tab" aria-selected={listType === 'followers'} className={listType === 'followers' ? 'is-active' : ''} onClick={() => { setListType('followers'); setSearchTerm('') }}>Seguidores <span>{count(snapshot.followersCount)}</span></button>
+              <button role="tab" aria-selected={listType === 'following'} className={listType === 'following' ? 'is-active' : ''} onClick={() => { setListType('following'); setSearchTerm('') }}>Seguindo <span>{count(snapshot.followingCount)}</span></button>
             </div>
             <label className="network-search"><Search size={15} /><input value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder="Buscar @..." /></label>
           </div>
-          <label className="network-snapshot-picker"><span>Verificação</span><select value={selectedSnapshot.snapshotKey} onChange={(event) => { setSearchTerm(''); onSelectSnapshot(event.target.value) }}>{snapshots.map((snapshot) => <option key={snapshot.snapshotKey} value={snapshot.snapshotKey}>{formatDateTime(snapshot.capturedAt)}</option>)}</select></label>
         </div>
         {filtered.length === 0 ? <div className="network-empty"><Search size={20} /><strong>{searchTerm ? 'Nenhum perfil encontrado' : 'Esta lista está vazia'}</strong><span>{searchTerm ? 'Tente outro nome.' : 'Esta verificação não tem perfis nesta lista.'}</span></div> : (
           <div className="network-list-viewport" ref={listRef} style={{ height: Math.min(620, Math.max(96, filtered.length * 48)) }}>
@@ -796,7 +902,7 @@ export default function App() {
     .sort((a, b) => b.capturedAt - a.capturedAt), [activeHandle, snapshots])
   const latest = activeSnapshots[0]
   const previous = activeSnapshots[1]
-  const networkSnapshot = activeSnapshots.find((snapshot) => snapshot.snapshotKey === networkSnapshotKey) ?? latest
+  const networkSnapshot = networkSnapshotKey ? activeSnapshots.find((snapshot) => snapshot.snapshotKey === networkSnapshotKey) : undefined
   const pageTitle = view === 'overview' ? 'Painel' : view === 'history' ? 'Histórico' : 'Listas'
 
   useEffect(() => {
@@ -1050,10 +1156,13 @@ export default function App() {
   }
 
   const goToNetwork = () => {
-    setNetworkSnapshotKey(latest?.snapshotKey ?? '')
+    setNetworkSnapshotKey('')
     setView('network')
   }
   const openSnapshotLists = (key: string) => {
+    const snapshot = snapshots.find((item) => item.snapshotKey === key)
+    if (!snapshot) return
+    setActiveHandle(snapshot.accountHandle)
     setNetworkSnapshotKey(key)
     setView('network')
   }
@@ -1066,6 +1175,9 @@ export default function App() {
           <img className="brand-mark" src="/argos-mark.svg" alt="" aria-hidden="true" draggable={false} />
           <span className="brand-word">Argos</span>
         </a>
+        {accounts.length > 0 && (
+          <button className="sidebar-action" onClick={beginScan}><Plus size={16} /> Nova verificação</button>
+        )}
         {accounts.length > 0 && (
           <div className="account-switcher">
             <label className="account-select-wrap">
@@ -1094,14 +1206,14 @@ export default function App() {
             <h1>{pageTitle}</h1>
             {activeHandle && <span>@{activeHandle}</span>}
           </div>
-          {accounts.length > 0 && <button className="button button--primary topbar-action" onClick={beginScan}><Plus size={15} /> Nova verificação</button>}
+          {accounts.length > 0 && <button className="button button--accent topbar-action" onClick={beginScan}><Plus size={15} /> Nova verificação</button>}
         </header>
         {!ready ? <div className="loading-page"><span className="spinner spinner--large" /><p>Abrindo o arquivo local…</p></div> : (
           <div className="page-content">
             {notice && <div className={`notice notice--${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>{noticeIcon}<span>{notice.message}</span><button aria-label="Dispensar aviso" onClick={() => setNotice(null)}><X size={14} /></button></div>}
             {view === 'overview' && <Overview latest={latest} previous={previous} latestLists={latest ? listsByKey[latest.snapshotKey] : undefined} previousLists={previous ? listsByKey[previous.snapshotKey] : undefined} onGoToHistory={goToHistory} onScan={beginScan} connection={connection} onOpenConnection={openConnection} />}
             {view === 'history' && <HistoryPage snapshots={activeSnapshots} olderKey={olderKey} newerKey={newerKey} setOlderKey={setOlderKey} setNewerKey={setNewerKey} lists={listsByKey} onOpenSnapshot={openSnapshotLists} onScan={beginScan} />}
-            {view === 'network' && <NetworkPage snapshots={activeSnapshots} selectedKey={networkSnapshot?.snapshotKey ?? ''} selectedLists={networkSnapshot ? listsByKey[networkSnapshot.snapshotKey] : undefined} onSelectSnapshot={setNetworkSnapshotKey} onScan={beginScan} connection={connection} onOpenConnection={openConnection} />}
+            {view === 'network' && <NetworkPage snapshots={snapshots} selectedKey={networkSnapshot?.snapshotKey ?? ''} selectedLists={networkSnapshot ? listsByKey[networkSnapshot.snapshotKey] : undefined} onSelectSnapshot={openSnapshotLists} onBack={() => setNetworkSnapshotKey('')} onScan={beginScan} connection={connection} onOpenConnection={openConnection} />}
           </div>
         )}
       </main>

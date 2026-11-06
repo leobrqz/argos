@@ -6,7 +6,7 @@ Argos is a quiet local ledger. Each verification is a dated record; current tota
 
 ## Logo
 
-The mark is a black square holding an off-white almond eye, three red camera-aperture irises — the center one larger — and five white rays below. The sidebar uses the cropped `public/argos-logo.svg` at 38 px; the same artwork becomes the favicon and app icons. A light-surface variant with a black ring and paper interior lives in `brand/final/argos-aperture-light.svg`, and a version without the square background lives in `brand/final/argos-aperture-transparent.svg`.
+The mark is a black square holding an off-white almond eye, three red camera-aperture irises — the center one larger — and five white rays below. The favicon and app icons use the black square; the sidebar uses the same artwork without the square at 64 px, so the eye and rays sit directly on the graphite rail. A light-surface variant with a black ring and paper interior lives in `brand/final/argos-aperture-light.svg`.
 
 ## Color
 

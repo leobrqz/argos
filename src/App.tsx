@@ -1063,7 +1063,7 @@ export default function App() {
     <div className="app-shell">
       <aside className="sidebar">
         <a className="brand" href="#inicio" onClick={(event) => { event.preventDefault(); setView('overview') }}>
-          <img className="brand-mark" src="/argos-logo.svg" alt="" aria-hidden="true" draggable={false} />
+          <img className="brand-mark" src="/argos-mark.svg" alt="" aria-hidden="true" draggable={false} />
           <span className="brand-word">Argos</span>
         </a>
         {accounts.length > 0 && (

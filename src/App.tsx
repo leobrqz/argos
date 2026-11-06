@@ -229,7 +229,7 @@ function EmptyWorkspace({
 }) {
   return (
     <section className="empty-workspace">
-      <span className="empty-workspace__icon" aria-hidden="true"><ScanLine size={20} /></span>
+      <img className="empty-workspace__logo" src="/argos-logo.svg" alt="" aria-hidden="true" draggable={false} />
       <h2>Nenhuma verificação ainda</h2>
       <p>Leia seguidores e seguindo de um perfil do Instagram. As listas ficam salvas neste computador e são comparadas a cada nova verificação.</p>
       <div className="empty-workspace__actions">
@@ -1063,7 +1063,7 @@ export default function App() {
     <div className="app-shell">
       <aside className="sidebar">
         <a className="brand" href="#inicio" onClick={(event) => { event.preventDefault(); setView('overview') }}>
-          <span className="brand-mark" aria-hidden="true">A</span>
+          <img className="brand-mark" src="/argos-logo.svg" alt="" aria-hidden="true" draggable={false} />
           <span className="brand-word">Argos</span>
         </a>
         {accounts.length > 0 && (

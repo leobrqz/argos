@@ -66,17 +66,14 @@ a { color: inherit; }
   text-decoration: none;
 }
 .brand-mark {
-  display: grid;
-  width: 28px;
-  height: 28px;
+  display: block;
+  width: 38px;
+  height: 38px;
   flex: 0 0 auto;
-  place-items: center;
-  border-radius: 8px;
-  background: #fff;
-  color: #111214;
-  font-size: 13px;
-  font-weight: 750;
-  letter-spacing: -.02em;
+  border-radius: 10px;
+  background: #000;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .12);
+  object-fit: cover;
 }
 .brand-word {
   color: #fff;
@@ -316,17 +313,13 @@ a { color: inherit; }
   padding: 40px 24px;
   text-align: center;
 }
-.empty-workspace__icon {
-  display: grid;
-  width: 48px;
-  height: 48px;
-  margin: 0 auto 18px;
-  place-items: center;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
-  color: var(--ink-soft);
-  box-shadow: var(--shadow-card);
+.empty-workspace__logo {
+  display: block;
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 20px;
+  border-radius: 16px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .14);
 }
 .empty-workspace h2 {
   margin: 0;

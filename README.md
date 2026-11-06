@@ -70,3 +70,5 @@ Na primeira execução desta versão, o Argos tenta importar automaticamente um 
 - `src/db.ts` — cliente do arquivo local, backup e migração do histórico antigo.
 - `src/App.tsx` — painel, comparações, histórico, listas e diálogos.
 - `src/styles.css` — interface responsiva.
+- `public/argos-logo.svg` — símbolo oficial (fundo preto), usado na sidebar e no favicon.
+- `brand/final/` — fonte vetorial do símbolo, variante clara, versão sem fundo e showcase.

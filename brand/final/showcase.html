@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Argos — símbolo final</title>
+  <style>
+    :root { --paper:#f3efe6; --card:#fffdf8; --ink:#17181b; --muted:#77746c; --line:#ded8ca; --gold:#b58a4c; --red:#b01518; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:var(--paper); color:var(--ink); font-family:"Segoe UI", system-ui, -apple-system, sans-serif; -webkit-font-smoothing:antialiased; }
+    .page { max-width:1180px; margin:0 auto; padding:54px 54px 46px; }
+    .kicker { color:var(--muted); font-size:11px; font-weight:600; letter-spacing:.18em; }
+    h1 { margin:12px 0 0; font-size:54px; font-weight:580; letter-spacing:-.055em; line-height:.98; }
+    h1 span { color:#9a958a; }
+    .intro { display:flex; justify-content:space-between; gap:40px; align-items:end; padding-bottom:32px; border-bottom:1px solid var(--line); }
+    .intro p { max-width:390px; margin:0; color:var(--muted); font-size:14px; line-height:1.65; }
+    .hero { display:grid; grid-template-columns:1fr 1fr; gap:20px; padding-top:30px; }
+    .panel { border:1px solid var(--line); border-radius:18px; background:var(--card); padding:20px; }
+    .panel-head { display:flex; justify-content:space-between; align-items:center; padding:0 2px 14px; }
+    .panel-head strong { font-size:12px; font-weight:600; }
+    .panel-head span { color:var(--muted); font-size:10px; letter-spacing:.12em; }
+    .stage { display:grid; height:470px; place-items:center; border-radius:12px; overflow:hidden; }
+    .stage.dark { background:#000; }
+    .stage.light { background:#f7f3ea; }
+    .stage img { width:min(78%, 380px); height:auto; display:block; }
+    .sizes { margin-top:24px; border:1px solid var(--line); border-radius:18px; background:var(--card); padding:20px 24px; }
+    .sizes-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; }
+    .sizes-head strong { font-size:12px; }
+    .sizes-head span { color:var(--muted); font-size:10px; letter-spacing:.12em; }
+    .size-row { display:flex; align-items:center; gap:22px; padding:18px 0; border-top:1px solid var(--line); }
+    .size-row:last-child { border-bottom:0; padding-bottom:4px; }
+    .size-row > span { width:56px; color:var(--muted); font-size:10px; letter-spacing:.12em; }
+    .size-row .iconbox { display:grid; place-items:center; border-radius:12px; }
+    .size-row .iconbox.dark { background:#000; width:88px; height:88px; }
+    .size-row .iconbox.light { background:#f7f3ea; width:88px; height:88px; }
+    .size-row img { display:block; }
+    .sidebar { display:flex; align-items:center; gap:10px; margin-left:auto; padding:12px 18px; border-radius:12px; background:#111214; }
+    .sidebar img { width:28px; height:28px; }
+    .sidebar b { color:#f7f3ea; font-size:15px; font-weight:600; letter-spacing:-.02em; }
+    .notes { display:flex; gap:22px; align-items:center; margin-top:22px; color:var(--muted); font-size:11px; }
+    .swatch { display:inline-flex; align-items:center; gap:6px; }
+    .swatch i { width:10px; height:10px; border-radius:50%; display:block; }
+    .mono { margin-left:auto; font-size:10px; letter-spacing:.12em; white-space:nowrap; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="intro">
+      <div>
+        <div class="kicker">ARGOS / SÍMBOLO / VETOR</div>
+        <h1>Olho de três pupilas.<br /><span>Cinco raios. Um vigia.</span></h1>
+      </div>
+      <p>Recriação vetorial da referência: olho vazado em off-white, três íris em abertura de câmera e raios abaixo. O fundo preto é uma versão; o símbolo também funciona sem ele.</p>
+    </div>
+
+    <div class="hero">
+      <div class="panel">
+        <div class="panel-head"><strong>Fundo preto</strong><span>VERSÃO PRINCIPAL</span></div>
+        <div class="stage dark"><img src="argos-aperture.svg" alt="Argos em fundo preto" /></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><strong>Fundo claro</strong><span>VERSÃO PARA SUPERFÍCIE CLARA</span></div>
+        <div class="stage light"><img src="argos-aperture-light.svg" alt="Argos em fundo claro" /></div>
+      </div>
+    </div>
+
+    <div class="sizes">
+      <div class="sizes-head"><strong>Escala</strong><span>64 / 48 / 32 / 24 PX</span></div>
+      <div class="size-row">
+        <span>ESCURO</span>
+        <div class="iconbox dark"><img src="argos-aperture.svg" width="64" height="64" alt="" /></div>
+        <img src="argos-aperture.svg" width="48" height="48" alt="" />
+        <img src="argos-aperture.svg" width="32" height="32" alt="" />
+        <img src="argos-aperture.svg" width="24" height="24" alt="" />
+        <div class="sidebar"><img src="argos-aperture-transparent.svg" alt="" /><b>Argos</b></div>
+      </div>
+      <div class="size-row">
+        <span>CLARO</span>
+        <div class="iconbox light"><img src="argos-aperture-light.svg" width="64" height="64" alt="" /></div>
+        <img src="argos-aperture-light.svg" width="48" height="48" alt="" />
+        <img src="argos-aperture-light.svg" width="32" height="32" alt="" />
+        <img src="argos-aperture-light.svg" width="24" height="24" alt="" />
+        <span class="mono">SVG · 13 KB</span>
+      </div>
+    </div>
+
+    <div class="notes">
+      <span class="swatch"><i style="background:#000"></i>Preto</span>
+      <span class="swatch"><i style="background:#fcfbf5;border:1px solid #ddd"></i>Off-white #FCFBF5</span>
+      <span class="swatch"><i style="background:#b01518"></i>Vermelho #B01518</span>
+      <span class="mono">ARGOS / 2026</span>
+    </div>
+  </div>
+</body>
+</html>

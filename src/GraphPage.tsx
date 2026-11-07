@@ -13,6 +13,7 @@ import type { Force, Simulation, SimulationLinkDatum, SimulationNodeDatum } from
 import {
   ArrowUpRight,
   ChevronDown,
+  Expand,
   Filter,
   Magnet,
   Maximize2,
@@ -156,7 +157,7 @@ function plural(value: number, singular: string, pluralForm: string): string {
 function nodeRadius(node: GraphNode): number {
   if (node.kind === 'tracked') return 15 + Math.min(4, node.degree / 14)
   if (node.kind === 'favorite') return 12
-  return 4.5 + Math.min(3.5, node.degree * 0.6)
+  return 5.2 + Math.min(4, node.degree * 0.7)
 }
 
 function hashAngle(id: string): { angle: number; distance: number } {
@@ -256,6 +257,7 @@ export function GraphPage({
   const [nodeFilters, setNodeFilters] = useState<Record<string, NodeVisibility>>(readNodeFilters)
   const [freeMode, setFreeMode] = useState(readFreeMode)
   const [magnetism, setMagnetism] = useState(readMagnetism)
+  const [spacingUndo, setSpacingUndo] = useState<Record<string, SavedPosition> | null>(null)
   const [initialFreePositions] = useState(readFreePositions)
 
   const wrapperRef = useRef<HTMLDivElement>(null)
@@ -567,6 +569,84 @@ export function GraphPage({
     drawRef.current()
   }
 
+  function separateNodes() {
+    const nodes = nodesRef.current
+    if (!nodes.length) return
+    const snapshot: Record<string, SavedPosition> = {}
+    for (const node of nodes) snapshot[node.id] = { x: node.x ?? 0, y: node.y ?? 0 }
+    const scale = Math.min(1, Math.max(0.5, transformRef.current.k))
+    const maxPush = 3.2
+    const maxDisplacement = 130 / scale
+    for (let iteration = 0; iteration < 60; iteration += 1) {
+      let changed = false
+      for (let index = 0; index < nodes.length; index += 1) {
+        const a = nodes[index]
+        for (let other = index + 1; other < nodes.length; other += 1) {
+          const b = nodes[other]
+          const aConnection = a.kind === 'connection'
+          const bConnection = b.kind === 'connection'
+          if (!aConnection && !bConnection) continue
+          const minimum = (nodeRadius(a) + nodeRadius(b) + 8) / scale
+          let dx = (b.x ?? 0) - (a.x ?? 0)
+          let dy = (b.y ?? 0) - (a.y ?? 0)
+          let distance = Math.hypot(dx, dy)
+          if (distance >= minimum) continue
+          if (distance < 0.0001) {
+            const angle = Math.random() * Math.PI * 2
+            dx = Math.cos(angle)
+            dy = Math.sin(angle)
+            distance = 1
+          }
+          const push = Math.min(maxPush, (minimum - distance) * 0.55)
+          const ux = dx / distance
+          const uy = dy / distance
+          if (aConnection) {
+            a.x = (a.x ?? 0) - ux * push * (bConnection ? 1 : 2)
+            a.y = (a.y ?? 0) - uy * push * (bConnection ? 1 : 2)
+          }
+          if (bConnection) {
+            b.x = (b.x ?? 0) + ux * push * (aConnection ? 1 : 2)
+            b.y = (b.y ?? 0) + uy * push * (aConnection ? 1 : 2)
+          }
+          changed = true
+        }
+      }
+      if (!changed) break
+    }
+    for (const node of nodes) {
+      if (node.kind !== 'connection') continue
+      const origin = snapshot[node.id]
+      if (!origin) continue
+      const dx = (node.x ?? 0) - origin.x
+      const dy = (node.y ?? 0) - origin.y
+      const distance = Math.hypot(dx, dy)
+      if (distance > maxDisplacement) {
+        node.x = origin.x + (dx / distance) * maxDisplacement
+        node.y = origin.y + (dy / distance) * maxDisplacement
+      }
+    }
+    for (const node of nodes) positionsRef.current.set(node.id, { x: node.x ?? 0, y: node.y ?? 0 })
+    setSpacingUndo(snapshot)
+    saveFreePositions()
+    drawRef.current()
+  }
+
+  function undoSpacing() {
+    if (!spacingUndo) return
+    for (const node of nodesRef.current) {
+      const saved = spacingUndo[node.id]
+      if (!saved) continue
+      node.x = saved.x
+      node.y = saved.y
+      node.vx = 0
+      node.vy = 0
+      positionsRef.current.set(node.id, saved)
+    }
+    setSpacingUndo(null)
+    saveFreePositions()
+    drawRef.current()
+  }
+
   function toggleNodeFilter(kind: keyof NodeVisibility) {
     if (!selectedNode || globalFilters.enabled) return
     setNodeFilters((current) => {
@@ -611,6 +691,7 @@ export function GraphPage({
     let grabX = 0
     let grabY = 0
     if (node) {
+      if (spacingUndo) setSpacingUndo(null)
       const transform = transformRef.current
       grabX = (node.x ?? 0) * transform.k + transform.x - point.x
       grabY = (node.y ?? 0) * transform.k + transform.y - point.y
@@ -861,21 +942,29 @@ export function GraphPage({
         const targetRadius = nodeRadius(target) * (focus === target.id ? 1.12 : 1)
         const ux = dx / length
         const uy = dy / length
-        const startX = sourceX + ux * (sourceRadius + 2)
-        const startY = sourceY + uy * (sourceRadius + 2)
-        const endX = targetX - ux * (targetRadius + 4)
-        const endY = targetY - uy * (targetRadius + 4)
+        const startX = sourceX + ux * (sourceRadius + 6)
+        const startY = sourceY + uy * (sourceRadius + 6)
+        const endX = targetX - ux * (targetRadius + 8)
+        const endY = targetY - uy * (targetRadius + 8)
         const curve = freeMode ? 0 : isMutual ? 0 : Math.min(30, length * 0.08)
         const controlX = (startX + endX) / 2 - uy * curve
         const controlY = (startY + endY) / 2 + ux * curve
-        context.globalAlpha = focus ? (touchesFocus ? .88 : .07) : .42
-        context.strokeStyle = color
-        context.lineWidth = focus && touchesFocus ? 2 : isMutual ? 1.7 : 1.15
+        const connectionToConnection = source.kind === 'connection' && target.kind === 'connection'
+        const lineAlpha = focus ? (touchesFocus ? .9 : .06) : connectionToConnection ? .2 : .4
+        const lineWidth = focus && touchesFocus ? 2 : isMutual ? 1.7 : connectionToConnection ? 1 : 1.2
         context.beginPath()
         context.moveTo(startX, startY)
         context.quadraticCurveTo(controlX, controlY, endX, endY)
+        context.globalAlpha = focus ? (touchesFocus ? .55 : .03) : connectionToConnection ? .3 : .62
+        context.strokeStyle = SURFACE
+        context.lineWidth = lineWidth + 2.6
+        context.lineCap = 'round'
         context.stroke()
-        const arrowSize = focus && touchesFocus ? 6 : 4.7
+        context.globalAlpha = lineAlpha
+        context.strokeStyle = color
+        context.lineWidth = lineWidth
+        context.stroke()
+        const arrowSize = focus && touchesFocus ? 6 : connectionToConnection ? 4 : 4.7
         const targetAngle = Math.atan2(endY - controlY, endX - controlX)
         drawArrow(context, endX, endY, targetAngle, color, arrowSize)
         if (isMutual) {
@@ -903,6 +992,12 @@ export function GraphPage({
         const radius = nodeRadius(node) * (selected ? 1.12 : 1)
         const isAnchor = node.kind !== 'connection'
 
+        if (!isAnchor) {
+          context.beginPath()
+          context.arc(x, y, radius + 2.4, 0, Math.PI * 2)
+          context.fillStyle = SURFACE
+          context.fill()
+        }
         if (isAnchor) {
           context.save()
           context.shadowColor = 'rgba(16, 24, 40, .18)'
@@ -919,18 +1014,18 @@ export function GraphPage({
         else context.fillStyle = '#ffffff'
         context.fill()
         if (isAnchor) context.restore()
-        context.lineWidth = node.kind === 'connection' ? 1.2 : 2
+        context.lineWidth = node.kind === 'connection' ? 1.4 : 2
         const connectionTone = toneById.get(node.id)
         context.strokeStyle = node.favorite
           ? MUTUAL
           : node.kind === 'connection'
             ? connectionTone === 'mutual'
-              ? '#d9bd8f'
+              ? '#c9a45f'
               : connectionTone === 'following'
-                ? '#b9d4c2'
+                ? '#7fb394'
                 : connectionTone === 'follower'
-                  ? '#e4c1b8'
-                  : '#c9cbd0'
+                  ? '#d79484'
+                  : '#b4b8c0'
             : '#ffffff'
         context.stroke()
         if (selected) {
@@ -1108,9 +1203,15 @@ export function GraphPage({
               <Move size={14} /> Arrasto livre
             </button>
             {freeMode && (
-              <button className={`button button--outline button--small graph-magnet-toggle ${magnetism ? 'is-active' : ''}`} onClick={() => setMagnetism((value) => !value)} aria-pressed={magnetism} title="Ao arrastar um perfil, mover também suas conexões">
-                <Magnet size={14} /> Magnetismo
-              </button>
+              <>
+                <button className={`button button--outline button--small graph-magnet-toggle ${magnetism ? 'is-active' : ''}`} onClick={() => setMagnetism((value) => !value)} aria-pressed={magnetism} title="Ao arrastar um perfil, mover também suas conexões">
+                  <Magnet size={14} /> Magnetismo
+                </button>
+                <button className="button button--outline button--small" onClick={separateNodes} title="Separar conexões sobrepostas sem mover os perfis acompanhados">
+                  <Expand size={14} /> Espaçar
+                </button>
+                {spacingUndo && <button className="text-button graph-undo-spacing" onClick={undoSpacing}>Desfazer</button>}
+              </>
             )}
             <button className="button button--outline button--small" onClick={reorganize} disabled={freeMode} title={freeMode ? 'Desligue o arrasto livre para reorganizar' : 'Reorganizar o grafo'}><RefreshCw size={14} /> Reorganizar</button>
             <button className="button button--outline button--small" onClick={() => fitToView(true)}><Maximize2 size={14} /> Ajustar</button>

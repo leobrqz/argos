@@ -10,7 +10,8 @@
 - O grafo mostra os perfis monitorados, quem eles seguem e quem os segue, com setas e cores indicando a direção.
 - Relações cruzadas: ao verificar um novo perfil, comparar suas listas com os demais perfis monitorados/favoritos e atualizar as conexões.
 - Os dados de seguidores/seguindo já ficam salvos localmente; o índice do grafo é derivado dessas listas e armazenado em cache por verificação para não reprocessar tudo a cada abertura.
-- Layout force-directed com agrupamento automático, halos de “panelinhass”, movimento natural, zoom, arraste e foco em um perfil.
+- Layout force-directed com agrupamento automático, halos de “panelinhass”, movimento natural, zoom muito amplo (0,5%–12.000%), arraste e foco em um perfil.
+- Slider de escala dos nós (15%–400%), persistido no navegador, para ajustar o tamanho das bolas e conexões em qualquer nível de zoom.
 - Modo **Arrasto livre** com física reativa: ao arrastar, as conexões reagem como no modo normal, mas os perfis acompanhados ficam travados e não se movem. Ao soltar, o nó fica onde foi largado, a reação assenta e congela. Arestas retas, ponto de pega preservado, e modo/posições/filtros persistidos no navegador e resistentes a trocar de página, recarregar ou Ctrl+Shift+R.
 - Conexões usam halo e as arestas têm contorno claro para manter a leitura em áreas densas.
 - Cores: verde = segue, vermelho = é seguido, dourado = relação mútua; estrela dourada = favorito.

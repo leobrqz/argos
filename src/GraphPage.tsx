@@ -13,6 +13,7 @@ import type { Force, Simulation, SimulationLinkDatum, SimulationNodeDatum } from
 import {
   ArrowUpRight,
   ChevronDown,
+  CircleDot,
   Filter,
   Maximize2,
   Minus,
@@ -56,6 +57,11 @@ const SURFACE = '#fbfbfa'
 const GRID = '#eceef0'
 const FREE_MODE_KEY = 'argos.graph.freeMode'
 const FREE_POSITIONS_KEY = 'argos.graph.positions.v1'
+const NODE_SCALE_KEY = 'argos.graph.nodeScale.v1'
+const MIN_ZOOM = 0.005
+const MAX_ZOOM = 120
+const MIN_NODE_SCALE = 0.15
+const MAX_NODE_SCALE = 4
 const GLOBAL_FILTERS_KEY = 'argos.graph.globalFilters.v1'
 const NODE_FILTERS_KEY = 'argos.graph.nodeFilters.v1'
 
@@ -67,6 +73,16 @@ function readFreeMode(): boolean {
   } catch {
     return false
   }
+}
+
+function readNodeScale(): number {
+  try {
+    const value = Number(localStorage.getItem(NODE_SCALE_KEY))
+    if (Number.isFinite(value) && value > 0) {
+      return Math.min(MAX_NODE_SCALE, Math.max(MIN_NODE_SCALE, value))
+    }
+  } catch { /* default */ }
+  return 1
 }
 
 function readFreePositions(): Record<string, SavedPosition> {
@@ -246,6 +262,7 @@ export function GraphPage({
   const [filterOpen, setFilterOpen] = useState(false)
   const [nodeFilters, setNodeFilters] = useState<Record<string, NodeVisibility>>(readNodeFilters)
   const [freeMode, setFreeMode] = useState(readFreeMode)
+  const [nodeScale, setNodeScale] = useState(readNodeScale)
   const [initialFreePositions] = useState(readFreePositions)
 
   const wrapperRef = useRef<HTMLDivElement>(null)
@@ -258,6 +275,7 @@ export function GraphPage({
   const hoverRef = useRef<string | null>(null)
   const positionsRef = useRef(new Map<string, { x: number; y: number }>())
   const freePositionsRef = useRef<Record<string, SavedPosition>>(initialFreePositions)
+  const nodeScaleRef = useRef(nodeScale)
   const fittedRef = useRef(false)
   const drawRef = useRef<() => void>(() => {})
   const dragRef = useRef<{
@@ -474,7 +492,7 @@ export function GraphPage({
       .force('center', forceCenter(centerX, centerY))
       .force('x', forceX(centerX).strength(0.012))
       .force('y', forceY(centerY).strength(0.012))
-      .force('collide', forceCollide<SimNode>((node) => nodeRadius(node) + 8).iterations(2))
+      .force('collide', forceCollide<SimNode>((node) => nodeRadius(node) * nodeScaleRef.current + 8).iterations(2))
       .force('cluster', createClusterForce(0.045))
       .alpha(0.9)
       .alphaDecay(0.025)
@@ -519,7 +537,7 @@ export function GraphPage({
     const contentHeight = Math.max(1, maxY - minY)
     const padX = Math.min(96, Math.max(54, width * 0.08))
     const padY = 76
-    const k = Math.min(1.45, Math.max(0.28, Math.min((width - padX * 2) / contentWidth, (height - padY * 2) / contentHeight)))
+    const k = Math.min(2.5, Math.max(MIN_ZOOM, Math.min((width - padX * 2) / contentWidth, (height - padY * 2) / contentHeight)))
     const next = {
       k,
       x: width / 2 - ((minX + maxX) / 2) * k,
@@ -544,7 +562,7 @@ export function GraphPage({
 
   function zoomAt(screenX: number, screenY: number, factor: number) {
     const current = transformRef.current
-    const nextK = Math.min(3.4, Math.max(0.22, current.k * factor))
+    const nextK = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, current.k * factor))
     const worldX = (screenX - current.x) / current.k
     const worldY = (screenY - current.y) / current.k
     transformRef.current = {
@@ -612,7 +630,7 @@ export function GraphPage({
         .force('charge', forceManyBody<SimNode>()
           .strength((node) => (node.kind === 'connection' ? -10 : 0))
           .distanceMax(180))
-        .force('collide', forceCollide<SimNode>((node) => (nodeRadius(node) + 5) / Math.max(0.35, transformRef.current.k)).iterations(1))
+        .force('collide', forceCollide<SimNode>((node) => (nodeRadius(node) * nodeScaleRef.current + 5) / Math.max(0.35, transformRef.current.k)).iterations(1))
         .force('cluster', createClusterForce(0.02))
         .alphaDecay(0.055)
         .velocityDecay(0.5)
@@ -678,7 +696,7 @@ export function GraphPage({
     for (const node of candidates) {
       const x = (node.x ?? 0) * transform.k + transform.x
       const y = (node.y ?? 0) * transform.k + transform.y
-      if (Math.hypot(screenX - x, screenY - y) <= nodeRadius(node) + 7) return node
+      if (Math.hypot(screenX - x, screenY - y) <= nodeRadius(node) * nodeScaleRef.current + 7) return node
     }
     return null
   }
@@ -882,9 +900,9 @@ export function GraphPage({
         for (const member of members) {
           const x = (member.x ?? 0) * transform.k + transform.x
           const y = (member.y ?? 0) * transform.k + transform.y
-          radius = Math.max(radius, Math.hypot(x - anchorX, y - anchorY) + 30)
+          radius = Math.max(radius, Math.hypot(x - anchorX, y - anchorY) + 24 + nodeRadius(member) * nodeScale)
         }
-        radius = Math.min(260, radius)
+        radius = Math.min(260 + Math.max(0, nodeScale - 1) * 80, radius)
         context.beginPath()
         context.arc(anchorX, anchorY, radius, 0, Math.PI * 2)
         context.fillStyle = anchor.favorite ? 'rgba(181, 138, 76, .055)' : 'rgba(23, 24, 27, .028)'
@@ -922,8 +940,8 @@ export function GraphPage({
         const dy = targetY - sourceY
         const length = Math.hypot(dx, dy)
         if (length < 2) continue
-        const sourceRadius = nodeRadius(source) * (focus === source.id ? 1.12 : 1)
-        const targetRadius = nodeRadius(target) * (focus === target.id ? 1.12 : 1)
+        const sourceRadius = nodeRadius(source) * nodeScale * (focus === source.id ? 1.12 : 1)
+        const targetRadius = nodeRadius(target) * nodeScale * (focus === target.id ? 1.12 : 1)
         const ux = dx / length
         const uy = dy / length
         const startX = sourceX + ux * (sourceRadius + 6)
@@ -964,6 +982,7 @@ export function GraphPage({
         const rank = (node: SimNode) => node.kind === 'connection' ? 0 : node.kind === 'favorite' ? 1 : 2
         return rank(a) - rank(b)
       })
+      const labelScale = Math.min(1.8, Math.max(0.8, nodeScale))
       for (const node of ordered) {
         const x = (node.x ?? 0) * transform.k + transform.x
         const y = (node.y ?? 0) * transform.k + transform.y
@@ -973,7 +992,7 @@ export function GraphPage({
         context.globalAlpha = dimmed ? .16 : 1
         const selected = node.id === selectedId
         const hovered = node.id === hoverRef.current
-        const radius = nodeRadius(node) * (selected ? 1.12 : 1)
+        const radius = nodeRadius(node) * nodeScale * (selected ? 1.12 : 1)
         const isAnchor = node.kind !== 'connection'
 
         if (!isAnchor) {
@@ -1030,26 +1049,26 @@ export function GraphPage({
           const badgeX = x + radius * .72
           const badgeY = y - radius * .72
           context.beginPath()
-          context.arc(badgeX, badgeY, 6, 0, Math.PI * 2)
+          context.arc(badgeX, badgeY, 6 * labelScale, 0, Math.PI * 2)
           context.fillStyle = MUTUAL
           context.fill()
           context.strokeStyle = SURFACE
           context.lineWidth = 1.2
           context.stroke()
-          drawStar(context, badgeX, badgeY, 3.5, 1.6, '#ffffff')
+          drawStar(context, badgeX, badgeY, 3.5 * labelScale, 1.6 * labelScale, '#ffffff')
         }
 
         const showLabel = isAnchor || hovered || selected || queryMatch
         if (showLabel) {
-          context.font = `${isAnchor ? '600 11px' : '500 10px'} 'DM Sans Variable', system-ui, sans-serif`
+          context.font = `${isAnchor ? '600' : '500'} ${(isAnchor ? 11 : 10) * labelScale}px 'DM Sans Variable', system-ui, sans-serif`
           const text = `@${node.id}`
           const textWidth = context.measureText(text).width
-          const padX = 5
+          const padX = 5 * labelScale
           const labelWidth = textWidth + padX * 2
-          const labelHeight = isAnchor ? 18 : 16
+          const labelHeight = (isAnchor ? 18 : 16) * labelScale
           const labelX = x - labelWidth / 2
           const labelY = y + radius + 8
-          roundRect(context, labelX, labelY, labelWidth, labelHeight, 5)
+          roundRect(context, labelX, labelY, labelWidth, labelHeight, 5 * labelScale)
           context.fillStyle = 'rgba(255, 255, 255, .94)'
           context.fill()
           context.strokeStyle = 'rgba(23, 24, 27, .08)'
@@ -1065,7 +1084,7 @@ export function GraphPage({
     }
     drawRef.current = draw
     draw()
-  }, [freeMode, hoverRef, query, selectedId, size])
+  }, [freeMode, hoverRef, nodeScale, query, selectedId, size])
 
   useEffect(() => {
     if (!filterOpen) return
@@ -1081,6 +1100,11 @@ export function GraphPage({
   useEffect(() => {
     try { localStorage.setItem(FREE_MODE_KEY, freeMode ? '1' : '0') } catch { /* O modo funciona só nesta sessão. */ }
   }, [freeMode])
+
+  useEffect(() => {
+    nodeScaleRef.current = nodeScale
+    try { localStorage.setItem(NODE_SCALE_KEY, String(nodeScale)) } catch { /* A escala continua nesta sessão. */ }
+  }, [nodeScale])
 
   useEffect(() => {
     try { localStorage.setItem(GLOBAL_FILTERS_KEY, JSON.stringify(globalFilters)) } catch { /* O filtro continua em memória. */ }
@@ -1184,6 +1208,19 @@ export function GraphPage({
             </button>
             <button className="button button--outline button--small" onClick={reorganize} disabled={freeMode} title={freeMode ? 'Desligue o arrasto livre para reorganizar' : 'Reorganizar o grafo'}><RefreshCw size={14} /> Reorganizar</button>
             <button className="button button--outline button--small" onClick={() => fitToView(true)}><Maximize2 size={14} /> Ajustar</button>
+            <label className="graph-node-scale" title="Escala dos nós do grafo">
+              <CircleDot size={14} />
+              <input
+                type="range"
+                min={MIN_NODE_SCALE}
+                max={MAX_NODE_SCALE}
+                step={0.05}
+                value={nodeScale}
+                onChange={(event) => setNodeScale(Number(event.target.value))}
+                aria-label="Tamanho dos nós"
+              />
+              <span>{Math.round(nodeScale * 100)}%</span>
+            </label>
           </div>
         </header>
         <div className="graph-canvas-wrap" ref={wrapperRef}>

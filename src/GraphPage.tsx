@@ -13,9 +13,7 @@ import type { Force, Simulation, SimulationLinkDatum, SimulationNodeDatum } from
 import {
   ArrowUpRight,
   ChevronDown,
-  Expand,
   Filter,
-  Magnet,
   Maximize2,
   Minus,
   Move,
@@ -33,6 +31,7 @@ type SimLink = SimulationLinkDatum<SimNode> & {
   source: SimNode | string
   target: SimNode | string
   mutual: boolean
+  restDistance?: number
 }
 type Transform = { x: number; y: number; k: number }
 type Size = { width: number; height: number }
@@ -57,7 +56,6 @@ const SURFACE = '#fbfbfa'
 const GRID = '#eceef0'
 const FREE_MODE_KEY = 'argos.graph.freeMode'
 const FREE_POSITIONS_KEY = 'argos.graph.positions.v1'
-const MAGNETISM_KEY = 'argos.graph.magnetism'
 const GLOBAL_FILTERS_KEY = 'argos.graph.globalFilters.v1'
 const NODE_FILTERS_KEY = 'argos.graph.nodeFilters.v1'
 
@@ -68,14 +66,6 @@ function readFreeMode(): boolean {
     return localStorage.getItem(FREE_MODE_KEY) === '1'
   } catch {
     return false
-  }
-}
-
-function readMagnetism(): boolean {
-  try {
-    return localStorage.getItem(MAGNETISM_KEY) !== '0'
-  } catch {
-    return true
   }
 }
 
@@ -256,8 +246,6 @@ export function GraphPage({
   const [filterOpen, setFilterOpen] = useState(false)
   const [nodeFilters, setNodeFilters] = useState<Record<string, NodeVisibility>>(readNodeFilters)
   const [freeMode, setFreeMode] = useState(readFreeMode)
-  const [magnetism, setMagnetism] = useState(readMagnetism)
-  const [spacingUndo, setSpacingUndo] = useState<Record<string, SavedPosition> | null>(null)
   const [initialFreePositions] = useState(readFreePositions)
 
   const wrapperRef = useRef<HTMLDivElement>(null)
@@ -265,6 +253,7 @@ export function GraphPage({
   const nodesRef = useRef<SimNode[]>([])
   const linksRef = useRef<SimLink[]>([])
   const simulationRef = useRef<Simulation<SimNode, SimLink> | null>(null)
+  const settleTimerRef = useRef(0)
   const transformRef = useRef<Transform>({ x: 0, y: 0, k: 1 })
   const hoverRef = useRef<string | null>(null)
   const positionsRef = useRef(new Map<string, { x: number; y: number }>())
@@ -274,7 +263,6 @@ export function GraphPage({
   const dragRef = useRef<{
     kind: 'node' | 'pan'
     node?: SimNode
-    companions?: SimNode[]
     grabX: number
     grabY: number
     startX: number
@@ -282,6 +270,7 @@ export function GraphPage({
     lastX: number
     lastY: number
     moved: boolean
+    reacting: boolean
   } | null>(null)
   const drawFrameRef = useRef(0)
 
@@ -439,14 +428,28 @@ export function GraphPage({
     fittedRef.current = false
 
     if (freeMode) {
+      window.clearTimeout(settleTimerRef.current)
+      simulationRef.current?.stop()
       simulationRef.current = null
       for (const node of nodes) {
+        node.fx = null
+        node.fy = null
         if (Number.isFinite(node.x) && Number.isFinite(node.y)) positionsRef.current.set(node.id, { x: node.x ?? 0, y: node.y ?? 0 })
       }
       saveFreePositions(nodes)
       drawRef.current()
       const freeFitTimer = window.setTimeout(() => fitToView(true), 120)
-      return () => window.clearTimeout(freeFitTimer)
+      return () => {
+        window.clearTimeout(freeFitTimer)
+        window.clearTimeout(settleTimerRef.current)
+        simulationRef.current?.stop()
+        simulationRef.current = null
+        for (const node of nodes) {
+          node.fx = null
+          node.fy = null
+        }
+        saveFreePositions()
+      }
     }
 
     const simulation = forceSimulation<SimNode, SimLink>(nodes)
@@ -569,82 +572,79 @@ export function GraphPage({
     drawRef.current()
   }
 
-  function separateNodes() {
+  function startFreeReaction(dragged: SimNode) {
     const nodes = nodesRef.current
-    if (!nodes.length) return
-    const snapshot: Record<string, SavedPosition> = {}
-    for (const node of nodes) snapshot[node.id] = { x: node.x ?? 0, y: node.y ?? 0 }
-    const scale = Math.min(1, Math.max(0.5, transformRef.current.k))
-    const maxPush = 3.2
-    const maxDisplacement = 130 / scale
-    for (let iteration = 0; iteration < 60; iteration += 1) {
-      let changed = false
-      for (let index = 0; index < nodes.length; index += 1) {
-        const a = nodes[index]
-        for (let other = index + 1; other < nodes.length; other += 1) {
-          const b = nodes[other]
-          const aConnection = a.kind === 'connection'
-          const bConnection = b.kind === 'connection'
-          if (!aConnection && !bConnection) continue
-          const minimum = (nodeRadius(a) + nodeRadius(b) + 8) / scale
-          let dx = (b.x ?? 0) - (a.x ?? 0)
-          let dy = (b.y ?? 0) - (a.y ?? 0)
-          let distance = Math.hypot(dx, dy)
-          if (distance >= minimum) continue
-          if (distance < 0.0001) {
-            const angle = Math.random() * Math.PI * 2
-            dx = Math.cos(angle)
-            dy = Math.sin(angle)
-            distance = 1
-          }
-          const push = Math.min(maxPush, (minimum - distance) * 0.55)
-          const ux = dx / distance
-          const uy = dy / distance
-          if (aConnection) {
-            a.x = (a.x ?? 0) - ux * push * (bConnection ? 1 : 2)
-            a.y = (a.y ?? 0) - uy * push * (bConnection ? 1 : 2)
-          }
-          if (bConnection) {
-            b.x = (b.x ?? 0) + ux * push * (aConnection ? 1 : 2)
-            b.y = (b.y ?? 0) + uy * push * (aConnection ? 1 : 2)
-          }
-          changed = true
-        }
-      }
-      if (!changed) break
+    const links = linksRef.current
+    if (!nodes.length || !links.length) return
+    window.clearTimeout(settleTimerRef.current)
+    const active = new Set<string>([dragged.id])
+    for (const link of links) {
+      const source = endpoint(link.source)
+      const target = endpoint(link.target)
+      if (!source || !target) continue
+      if (source.id === dragged.id) active.add(target.id)
+      if (target.id === dragged.id) active.add(source.id)
     }
     for (const node of nodes) {
-      if (node.kind !== 'connection') continue
-      const origin = snapshot[node.id]
-      if (!origin) continue
-      const dx = (node.x ?? 0) - origin.x
-      const dy = (node.y ?? 0) - origin.y
-      const distance = Math.hypot(dx, dy)
-      if (distance > maxDisplacement) {
-        node.x = origin.x + (dx / distance) * maxDisplacement
-        node.y = origin.y + (dy / distance) * maxDisplacement
-      }
-    }
-    for (const node of nodes) positionsRef.current.set(node.id, { x: node.x ?? 0, y: node.y ?? 0 })
-    setSpacingUndo(snapshot)
-    saveFreePositions()
-    drawRef.current()
-  }
-
-  function undoSpacing() {
-    if (!spacingUndo) return
-    for (const node of nodesRef.current) {
-      const saved = spacingUndo[node.id]
-      if (!saved) continue
-      node.x = saved.x
-      node.y = saved.y
       node.vx = 0
       node.vy = 0
-      positionsRef.current.set(node.id, saved)
+      if (node.kind === 'connection' && active.has(node.id)) {
+        node.fx = null
+        node.fy = null
+      } else {
+        node.fx = node.x ?? 0
+        node.fy = node.y ?? 0
+      }
     }
-    setSpacingUndo(null)
-    saveFreePositions()
-    drawRef.current()
+    for (const link of links) {
+      const source = endpoint(link.source)
+      const target = endpoint(link.target)
+      if (!source || !target) continue
+      link.restDistance = Math.max(18, Math.hypot((source.x ?? 0) - (target.x ?? 0), (source.y ?? 0) - (target.y ?? 0)))
+    }
+    let simulation = simulationRef.current
+    if (!simulation) {
+      simulation = forceSimulation<SimNode, SimLink>(nodes)
+        .force('link', forceLink<SimNode, SimLink>(links)
+          .id((node) => node.id)
+          .distance((link) => link.restDistance ?? 70)
+          .strength((link) => (link.mutual ? 0.34 : 0.26)))
+        .force('charge', forceManyBody<SimNode>()
+          .strength((node) => (node.kind === 'connection' ? -10 : 0))
+          .distanceMax(180))
+        .force('collide', forceCollide<SimNode>((node) => (nodeRadius(node) + 5) / Math.max(0.35, transformRef.current.k)).iterations(1))
+        .force('cluster', createClusterForce(0.02))
+        .alphaDecay(0.055)
+        .velocityDecay(0.5)
+        .on('tick', () => {
+          for (const node of nodes) positionsRef.current.set(node.id, { x: node.x ?? 0, y: node.y ?? 0 })
+          drawRef.current()
+        })
+      simulationRef.current = simulation
+    }
+    simulation.alpha(0.35).alphaTarget(0.22).restart()
+  }
+
+  function settleFreeReaction() {
+    const simulation = simulationRef.current
+    if (!simulation) {
+      saveFreePositions()
+      return
+    }
+    simulation.alphaTarget(0)
+    window.clearTimeout(settleTimerRef.current)
+    settleTimerRef.current = window.setTimeout(() => {
+      if (simulationRef.current === simulation) simulationRef.current = null
+      simulation.stop()
+      for (const node of nodesRef.current) {
+        node.fx = null
+        node.fy = null
+        node.vx = 0
+        node.vy = 0
+      }
+      saveFreePositions()
+      drawRef.current()
+    }, 480)
   }
 
   function toggleNodeFilter(kind: keyof NodeVisibility) {
@@ -687,11 +687,9 @@ export function GraphPage({
     const point = screenPoint(event)
     const node = hitTest(point.x, point.y)
     event.currentTarget.setPointerCapture(event.pointerId)
-    let companions: SimNode[] = []
     let grabX = 0
     let grabY = 0
     if (node) {
-      if (spacingUndo) setSpacingUndo(null)
       const transform = transformRef.current
       grabX = (node.x ?? 0) * transform.k + transform.x - point.x
       grabY = (node.y ?? 0) * transform.k + transform.y - point.y
@@ -699,24 +697,12 @@ export function GraphPage({
         node.fx = node.x
         node.fy = node.y
         simulationRef.current?.alphaTarget(0.18).restart()
-      } else if (magnetism && node.kind !== 'connection') {
-        const seen = new Set<string>([node.id])
-        for (const link of linksRef.current) {
-          const source = endpoint(link.source)
-          const target = endpoint(link.target)
-          if (!source || !target) continue
-          const other = source.id === node.id ? target : target.id === node.id ? source : null
-          if (!other || other.kind !== 'connection' || seen.has(other.id)) continue
-          seen.add(other.id)
-          companions.push(other)
-        }
       }
       event.currentTarget.style.cursor = 'grabbing'
     }
     dragRef.current = {
       kind: node ? 'node' : 'pan',
       node: node ?? undefined,
-      companions,
       grabX,
       grabY,
       startX: point.x,
@@ -724,6 +710,7 @@ export function GraphPage({
       lastX: point.x,
       lastY: point.y,
       moved: false,
+      reacting: false,
     }
   }
 
@@ -738,22 +725,18 @@ export function GraphPage({
         const worldX = (point.x + drag.grabX - transform.x) / transform.k
         const worldY = (point.y + drag.grabY - transform.y) / transform.k
         if (freeMode) {
-          const deltaX = worldX - (drag.node.x ?? worldX)
-          const deltaY = worldY - (drag.node.y ?? worldY)
+          if (!drag.reacting) {
+            startFreeReaction(drag.node)
+            drag.reacting = true
+          }
+          drag.node.fx = worldX
+          drag.node.fy = worldY
           drag.node.x = worldX
           drag.node.y = worldY
           drag.node.vx = 0
           drag.node.vy = 0
           positionsRef.current.set(drag.node.id, { x: worldX, y: worldY })
-          for (const companion of drag.companions ?? []) {
-            const nextX = (companion.x ?? 0) + deltaX
-            const nextY = (companion.y ?? 0) + deltaY
-            companion.x = nextX
-            companion.y = nextY
-            companion.vx = 0
-            companion.vy = 0
-            positionsRef.current.set(companion.id, { x: nextX, y: nextY })
-          }
+          simulationRef.current?.alphaTarget(0.22).restart()
         } else {
           drag.node.fx = worldX
           drag.node.fy = worldY
@@ -784,9 +767,10 @@ export function GraphPage({
     const drag = dragRef.current
     dragRef.current = null
     if (drag?.kind === 'node' && drag.node) {
-      if (freeMode) {
+      if (freeMode && drag.reacting) {
         saveFreePositions()
-      } else {
+        settleFreeReaction()
+      } else if (!freeMode) {
         drag.node.fx = null
         drag.node.fy = null
         simulationRef.current?.alphaTarget(0).restart()
@@ -1099,10 +1083,6 @@ export function GraphPage({
   }, [freeMode])
 
   useEffect(() => {
-    try { localStorage.setItem(MAGNETISM_KEY, magnetism ? '1' : '0') } catch { /* O modo funciona só nesta sessão. */ }
-  }, [magnetism])
-
-  useEffect(() => {
     try { localStorage.setItem(GLOBAL_FILTERS_KEY, JSON.stringify(globalFilters)) } catch { /* O filtro continua em memória. */ }
   }, [globalFilters])
 
@@ -1199,20 +1179,9 @@ export function GraphPage({
               />
               {query && <button type="button" aria-label="Limpar busca" onClick={() => setQuery('')}><X size={12} /></button>}
             </label>
-            <button className={`button button--outline button--small graph-free-toggle ${freeMode ? 'is-active' : ''}`} onClick={() => setFreeMode((value) => !value)} aria-pressed={freeMode} title={freeMode ? 'Desligar arrasto livre' : 'Arrastar nós livremente, sem física'}>
+            <button className={`button button--outline button--small graph-free-toggle ${freeMode ? 'is-active' : ''}`} onClick={() => setFreeMode((value) => !value)} aria-pressed={freeMode} title={freeMode ? 'Desligar arrasto livre' : 'Arraste com física: conexões reagem e perfis acompanhados ficam fixos'}>
               <Move size={14} /> Arrasto livre
             </button>
-            {freeMode && (
-              <>
-                <button className={`button button--outline button--small graph-magnet-toggle ${magnetism ? 'is-active' : ''}`} onClick={() => setMagnetism((value) => !value)} aria-pressed={magnetism} title="Ao arrastar um perfil, mover também suas conexões">
-                  <Magnet size={14} /> Magnetismo
-                </button>
-                <button className="button button--outline button--small" onClick={separateNodes} title="Separar conexões sobrepostas sem mover os perfis acompanhados">
-                  <Expand size={14} /> Espaçar
-                </button>
-                {spacingUndo && <button className="text-button graph-undo-spacing" onClick={undoSpacing}>Desfazer</button>}
-              </>
-            )}
             <button className="button button--outline button--small" onClick={reorganize} disabled={freeMode} title={freeMode ? 'Desligue o arrasto livre para reorganizar' : 'Reorganizar o grafo'}><RefreshCw size={14} /> Reorganizar</button>
             <button className="button button--outline button--small" onClick={() => fitToView(true)}><Maximize2 size={14} /> Ajustar</button>
           </div>
@@ -1233,7 +1202,7 @@ export function GraphPage({
             <span><i className="graph-edge is-mutual" /> mútuo</span>
             <span><Star size={11} fill="currentColor" /> favorito</span>
           </div>
-          {freeMode && <div className="graph-free-note"><Move size={12} /> {magnetism ? 'Arraste um perfil: as conexões acompanham.' : 'Arraste os nós; eles ficam onde você soltar.'}</div>}
+          {freeMode && <div className="graph-free-note"><Move size={12} /> Arraste um perfil: as conexões reagem, os acompanhados ficam fixos.</div>}
           <div className="graph-zoom">
             <button aria-label="Aproximar" onClick={() => zoomAt(size.width / 2, size.height / 2, 1.22)}><Plus size={14} /></button>
             <button aria-label="Afastar" onClick={() => zoomAt(size.width / 2, size.height / 2, 0.82)}><Minus size={14} /></button>

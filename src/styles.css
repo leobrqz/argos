@@ -1094,8 +1094,7 @@ a { color: inherit; }
 }
 .graph-relations-toggle:hover { border-color: var(--line-strong); color: var(--ink); }
 .graph-relations-toggle.is-active { border-color: #bfd7c6; background: #eef6f0; color: #2f6a4a; }
-.graph-free-toggle.is-active, .graph-magnet-toggle.is-active { border-color: #bfd7c6; background: #eef6f0; color: #2f6a4a; }
-.graph-undo-spacing { align-self: center; font-size: 11px; }
+.graph-free-toggle.is-active { border-color: #bfd7c6; background: #eef6f0; color: #2f6a4a; }
 .graph-filter-control { position: relative; display: flex; align-items: center; }
 .graph-filter-control .graph-relations-toggle { border-radius: 7px 0 0 7px; }
 .graph-filter-chevron {

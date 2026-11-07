@@ -11,8 +11,7 @@
 - Relações cruzadas: ao verificar um novo perfil, comparar suas listas com os demais perfis monitorados/favoritos e atualizar as conexões.
 - Os dados de seguidores/seguindo já ficam salvos localmente; o índice do grafo é derivado dessas listas e armazenado em cache por verificação para não reprocessar tudo a cada abertura.
 - Layout force-directed com agrupamento automático, halos de “panelinhass”, movimento natural, zoom, arraste e foco em um perfil.
-- Modo **Arrasto livre** sem física: os nós ficam onde forem soltos, com arestas retas e o ponto de pega preservado. Modo, posições, magnetismo e filtros são persistidos no navegador e resistem a trocar de página, recarregar ou Ctrl+Shift+R.
-- **Magnetismo** (dentro do modo livre) move apenas as conexões ligadas ao nó arrastado; perfis acompanhados nunca são movidos por ele. Desligado, cada nó é movido individualmente.
-- **Espaçar** separa conexões sobrepostas sem mover os perfis acompanhados, com **Desfazer** para restaurar as posições anteriores. Conexões usam halo e as arestas têm contorno claro para manter a leitura em áreas densas.
+- Modo **Arrasto livre** com física reativa: ao arrastar, as conexões reagem como no modo normal, mas os perfis acompanhados ficam travados e não se movem. Ao soltar, o nó fica onde foi largado, a reação assenta e congela. Arestas retas, ponto de pega preservado, e modo/posições/filtros persistidos no navegador e resistentes a trocar de página, recarregar ou Ctrl+Shift+R.
+- Conexões usam halo e as arestas têm contorno claro para manter a leitura em áreas densas.
 - Cores: verde = segue, vermelho = é seguido, dourado = relação mútua; estrela dourada = favorito.
 - Tudo local, baseado nos dados puxados pelo próprio Argos.

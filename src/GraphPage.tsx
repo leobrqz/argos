@@ -16,6 +16,7 @@ import {
   Filter,
   Maximize2,
   Minus,
+  Move,
   Plus,
   RefreshCw,
   ScanLine,
@@ -52,6 +53,36 @@ const INK = '#17181b'
 const MUTED = '#9b9da3'
 const SURFACE = '#fbfbfa'
 const GRID = '#eceef0'
+const FREE_MODE_KEY = 'argos.graph.freeMode'
+const FREE_POSITIONS_KEY = 'argos.graph.positions.v1'
+
+type SavedPosition = { x: number; y: number }
+
+function readFreeMode(): boolean {
+  try {
+    return localStorage.getItem(FREE_MODE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function readFreePositions(): Record<string, SavedPosition> {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(FREE_POSITIONS_KEY) ?? '{}')
+    if (!parsed || typeof parsed !== 'object') return {}
+    const positions: Record<string, SavedPosition> = {}
+    for (const [id, value] of Object.entries(parsed)) {
+      if (!value || typeof value !== 'object') continue
+      const position = value as Partial<SavedPosition>
+      if (Number.isFinite(position.x) && Number.isFinite(position.y)) {
+        positions[id] = { x: Number(position.x), y: Number(position.y) }
+      }
+    }
+    return positions
+  } catch {
+    return {}
+  }
+}
 
 const dateFormatter = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' })
 const timeFormatter = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' })
@@ -169,6 +200,8 @@ export function GraphPage({
   const [globalFilters, setGlobalFilters] = useState<GlobalFilters>(DEFAULT_GLOBAL_FILTERS)
   const [filterOpen, setFilterOpen] = useState(false)
   const [nodeFilters, setNodeFilters] = useState<Record<string, NodeVisibility>>({})
+  const [freeMode, setFreeMode] = useState(readFreeMode)
+  const [initialFreePositions] = useState(readFreePositions)
 
   const wrapperRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -178,6 +211,7 @@ export function GraphPage({
   const transformRef = useRef<Transform>({ x: 0, y: 0, k: 1 })
   const hoverRef = useRef<string | null>(null)
   const positionsRef = useRef(new Map<string, { x: number; y: number }>())
+  const freePositionsRef = useRef<Record<string, SavedPosition>>(initialFreePositions)
   const fittedRef = useRef(false)
   const drawRef = useRef<() => void>(() => {})
   const dragRef = useRef<{
@@ -297,7 +331,9 @@ export function GraphPage({
 
     const nodes: SimNode[] = visibleGraph.nodes.map((node, index) => {
       const previous = positionsRef.current.get(node.id)
-      if (previous) return { ...node, x: previous.x, y: previous.y }
+      const stored = freePositionsRef.current[node.id]
+      const start = freeMode ? stored ?? previous : previous
+      if (start) return { ...node, x: start.x, y: start.y }
       if (node.kind !== 'connection') {
         const anchorIndex = anchors.findIndex((anchor) => anchor.id === node.id)
         const angle = anchors.length <= 1
@@ -340,6 +376,17 @@ export function GraphPage({
     nodesRef.current = nodes
     linksRef.current = links
     fittedRef.current = false
+
+    if (freeMode) {
+      simulationRef.current = null
+      for (const node of nodes) {
+        if (Number.isFinite(node.x) && Number.isFinite(node.y)) positionsRef.current.set(node.id, { x: node.x ?? 0, y: node.y ?? 0 })
+      }
+      saveFreePositions(nodes)
+      drawRef.current()
+      const freeFitTimer = window.setTimeout(() => fitToView(true), 120)
+      return () => window.clearTimeout(freeFitTimer)
+    }
 
     const simulation = forceSimulation<SimNode, SimLink>(nodes)
       .force('link', forceLink<SimNode, SimLink>(links)
@@ -385,7 +432,7 @@ export function GraphPage({
       simulation.stop()
       if (simulationRef.current === simulation) simulationRef.current = null
     }
-  }, [size, visibleGraph])
+  }, [freeMode, size, visibleGraph])
 
   function fitToView(redraw = false) {
     const nodes = nodesRef.current
@@ -494,9 +541,11 @@ export function GraphPage({
     const node = hitTest(point.x, point.y)
     event.currentTarget.setPointerCapture(event.pointerId)
     if (node) {
-      node.fx = node.x
-      node.fy = node.y
-      simulationRef.current?.alphaTarget(0.18).restart()
+      if (!freeMode) {
+        node.fx = node.x
+        node.fy = node.y
+        simulationRef.current?.alphaTarget(0.18).restart()
+      }
       event.currentTarget.style.cursor = 'grabbing'
     }
     dragRef.current = {
@@ -518,9 +567,19 @@ export function GraphPage({
       if (distance > 3) drag.moved = true
       if (drag.kind === 'node' && drag.node) {
         const transform = transformRef.current
-        drag.node.fx = (point.x - transform.x) / transform.k
-        drag.node.fy = (point.y - transform.y) / transform.k
-        simulationRef.current?.alphaTarget(0.18).restart()
+        const worldX = (point.x - transform.x) / transform.k
+        const worldY = (point.y - transform.y) / transform.k
+        if (freeMode) {
+          drag.node.x = worldX
+          drag.node.y = worldY
+          drag.node.vx = 0
+          drag.node.vy = 0
+          positionsRef.current.set(drag.node.id, { x: worldX, y: worldY })
+        } else {
+          drag.node.fx = worldX
+          drag.node.fy = worldY
+          simulationRef.current?.alphaTarget(0.18).restart()
+        }
       } else if (drag.kind === 'pan') {
         transformRef.current = {
           ...transformRef.current,
@@ -546,9 +605,13 @@ export function GraphPage({
     const drag = dragRef.current
     dragRef.current = null
     if (drag?.kind === 'node' && drag.node) {
-      drag.node.fx = null
-      drag.node.fy = null
-      simulationRef.current?.alphaTarget(0).restart()
+      if (freeMode) {
+        saveFreePositions()
+      } else {
+        drag.node.fx = null
+        drag.node.fy = null
+        simulationRef.current?.alphaTarget(0).restart()
+      }
       if (!drag.moved) setSelectedId(drag.node.id)
     } else if (drag && !drag.moved) {
       setSelectedId('')
@@ -838,6 +901,20 @@ export function GraphPage({
     return () => document.removeEventListener('pointerdown', close)
   }, [filterOpen])
 
+  useEffect(() => {
+    try { localStorage.setItem(FREE_MODE_KEY, freeMode ? '1' : '0') } catch { /* O modo funciona só nesta sessão. */ }
+  }, [freeMode])
+
+  function saveFreePositions(nodes = nodesRef.current) {
+    const saved = { ...freePositionsRef.current }
+    for (const node of nodes) {
+      if (!Number.isFinite(node.x) || !Number.isFinite(node.y)) continue
+      saved[node.id] = { x: Number(node.x), y: Number(node.y) }
+    }
+    freePositionsRef.current = saved
+    try { localStorage.setItem(FREE_POSITIONS_KEY, JSON.stringify(saved)) } catch { /* A posição continua em memória. */ }
+  }
+
   const relationshipCounts = useMemo(() => {
     if (!visibleGraph || !selectedNode) return { following: 0, followers: 0, mutual: 0 }
     let followingCount = 0
@@ -915,7 +992,10 @@ export function GraphPage({
               />
               {query && <button type="button" aria-label="Limpar busca" onClick={() => setQuery('')}><X size={12} /></button>}
             </label>
-            <button className="button button--outline button--small" onClick={reorganize}><RefreshCw size={14} /> Reorganizar</button>
+            <button className={`button button--outline button--small graph-free-toggle ${freeMode ? 'is-active' : ''}`} onClick={() => setFreeMode((value) => !value)} aria-pressed={freeMode} title={freeMode ? 'Desligar arrasto livre' : 'Arrastar nós livremente, sem física'}>
+              <Move size={14} /> Arrasto livre
+            </button>
+            <button className="button button--outline button--small" onClick={reorganize} disabled={freeMode} title={freeMode ? 'Desligue o arrasto livre para reorganizar' : 'Reorganizar o grafo'}><RefreshCw size={14} /> Reorganizar</button>
             <button className="button button--outline button--small" onClick={() => fitToView(true)}><Maximize2 size={14} /> Ajustar</button>
           </div>
         </header>
@@ -935,6 +1015,7 @@ export function GraphPage({
             <span><i className="graph-edge is-mutual" /> mútuo</span>
             <span><Star size={11} fill="currentColor" /> favorito</span>
           </div>
+          {freeMode && <div className="graph-free-note"><Move size={12} /> Arraste os nós; eles ficam onde você soltar.</div>}
           <div className="graph-zoom">
             <button aria-label="Aproximar" onClick={() => zoomAt(size.width / 2, size.height / 2, 1.22)}><Plus size={14} /></button>
             <button aria-label="Afastar" onClick={() => zoomAt(size.width / 2, size.height / 2, 0.82)}><Minus size={14} /></button>

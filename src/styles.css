@@ -1094,6 +1094,7 @@ a { color: inherit; }
 }
 .graph-relations-toggle:hover { border-color: var(--line-strong); color: var(--ink); }
 .graph-relations-toggle.is-active { border-color: #bfd7c6; background: #eef6f0; color: #2f6a4a; }
+.graph-free-toggle.is-active { border-color: #bfd7c6; background: #eef6f0; color: #2f6a4a; }
 .graph-filter-control { position: relative; display: flex; align-items: center; }
 .graph-filter-control .graph-relations-toggle { border-radius: 7px 0 0 7px; }
 .graph-filter-chevron {
@@ -1169,6 +1170,7 @@ a { color: inherit; }
 }
 .graph-legend > span { display: inline-flex; align-items: center; gap: 5px; }
 .graph-legend svg { color: var(--gold); }
+.graph-free-note { position: absolute; z-index: 2; top: 56px; left: 14px; display: flex; align-items: center; gap: 5px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 7px; background: rgba(255, 255, 255, .93); color: var(--muted); font-size: 10.5px; pointer-events: none; }
 .graph-edge { display: inline-block; width: 14px; font-size: 14px; font-style: normal; line-height: 1; text-align: center; }
 .graph-edge::before { content: '→'; }
 .graph-edge.is-following { color: #2f6a4a; }
@@ -1732,6 +1734,7 @@ a { color: inherit; }
   .graph-head { padding: 12px 14px; }
   .graph-search { width: 100%; flex-basis: 100%; }
   .graph-legend { top: 8px; left: 8px; gap: 8px; padding: 6px 8px; font-size: 9.5px; }
+  .graph-free-note { top: 46px; left: 8px; font-size: 9.5px; }
   .graph-truncated { display: none; }
   .graph-zoom { bottom: 10px; left: 10px; }
   .graph-panel { top: auto; right: 10px; bottom: 10px; left: 10px; width: auto; max-height: 48%; }

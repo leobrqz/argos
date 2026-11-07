@@ -32,6 +32,7 @@ export type ArchiveBackup = {
   snapshots: Snapshot[]
   lists: SnapshotLists[]
   favorites?: string[]
+  archived?: string[]
 }
 
 export type GraphNodeKind = 'tracked' | 'favorite' | 'connection'
@@ -185,6 +186,21 @@ export async function addFavorite(handle: string): Promise<string[]> {
 export async function removeFavorite(handle: string): Promise<string[]> {
   const result = await apiRequest<{ favorites: string[] }>(`/api/favorites/${encodeURIComponent(handle)}`, { method: 'DELETE' }, 20000)
   return result.favorites
+}
+
+export async function loadArchived(): Promise<string[]> {
+  const result = await apiRequest<{ archived: string[] }>('/api/archived', {}, 20000)
+  return result.archived
+}
+
+export async function archiveProfile(handle: string): Promise<string[]> {
+  const result = await apiRequest<{ archived: string[] }>(`/api/archived/${encodeURIComponent(handle)}`, { method: 'PUT' }, 20000)
+  return result.archived
+}
+
+export async function unarchiveProfile(handle: string): Promise<string[]> {
+  const result = await apiRequest<{ archived: string[] }>(`/api/archived/${encodeURIComponent(handle)}`, { method: 'DELETE' }, 20000)
+  return result.archived
 }
 
 export async function loadGraph(): Promise<GraphData> {

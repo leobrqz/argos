@@ -149,4 +149,25 @@ describe('local archive store', () => {
       { source: 'alpha', target: 'golf', mutual: false },
     ]))
   })
+
+  it('archives profiles without deleting data and removes them from the graph', () => {
+    store.saveSnapshot('alpha', { followers: ['charlie'], following: ['bravo'], sourceFiles: ['varredura ao vivo'] })
+    store.saveSnapshot('bravo', { followers: ['alpha'], following: [], sourceFiles: ['varredura ao vivo'] })
+    store.addFavorite('echo')
+    expect(store.getGraph().nodes.map((node) => node.id)).toEqual(expect.arrayContaining(['alpha', 'bravo', 'charlie', 'echo']))
+
+    expect(store.archiveProfile('bravo')).toEqual(['bravo'])
+    expect(store.archiveProfile('echo')).toEqual(expect.arrayContaining(['bravo', 'echo']))
+    const graph = store.getGraph()
+    expect(graph.nodes.map((node) => node.id)).not.toContain('bravo')
+    expect(graph.nodes.map((node) => node.id)).not.toContain('echo')
+    expect(graph.edges.every((edge) => edge.source !== 'bravo' && edge.target !== 'bravo')).toBe(true)
+    expect(store.loadAccountData().accounts.map((account) => account.handle)).toContain('bravo')
+    expect(store.loadFavorites()).toContain('echo')
+
+    const backup = store.createBackup()
+    expect(backup.archived).toEqual(expect.arrayContaining(['bravo', 'echo']))
+    expect(store.unarchiveProfile('bravo')).toEqual(['echo'])
+    expect(store.getGraph().nodes.map((node) => node.id)).toContain('bravo')
+  })
 })

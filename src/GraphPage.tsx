@@ -12,6 +12,7 @@ import {
 import type { Force, Simulation, SimulationLinkDatum, SimulationNodeDatum } from 'd3-force'
 import {
   ArrowUpRight,
+  Filter,
   Maximize2,
   Minus,
   Plus,
@@ -23,10 +24,7 @@ import {
 } from 'lucide-react'
 import { loadGraph, type GraphData, type GraphNode, type ProfileAccount } from './db'
 
-type SimNode = GraphNode & SimulationNodeDatum & {
-  homeX?: number
-  homeY?: number
-}
+type SimNode = GraphNode & SimulationNodeDatum
 type SimLink = SimulationLinkDatum<SimNode> & {
   source: SimNode | string
   target: SimNode | string
@@ -34,6 +32,9 @@ type SimLink = SimulationLinkDatum<SimNode> & {
 }
 type Transform = { x: number; y: number; k: number }
 type Size = { width: number; height: number }
+type NodeVisibility = { following: boolean; followers: boolean; mutual: boolean }
+
+const ALL_VISIBLE: NodeVisibility = { following: true, followers: true, mutual: true }
 
 const FOLLOWING = '#2f6a4a'
 const FOLLOWER = '#b04f3c'
@@ -90,19 +91,6 @@ function createClusterForce(strength: number): Force<SimNode, SimLink> {
   return force
 }
 
-function createHomeForce(strength: number): Force<SimNode, SimLink> {
-  let nodes: SimNode[] = []
-  const force = (alpha: number) => {
-    for (const node of nodes) {
-      if (node.kind === 'connection' || node.homeX === undefined || node.homeY === undefined) continue
-      node.vx = (node.vx ?? 0) + (node.homeX - (node.x ?? 0)) * strength * alpha
-      node.vy = (node.vy ?? 0) + (node.homeY - (node.y ?? 0)) * strength * alpha
-    }
-  }
-  force.initialize = (value: SimNode[]) => { nodes = value }
-  return force
-}
-
 function drawStar(ctx: CanvasRenderingContext2D, cx: number, cy: number, outer: number, inner: number, color: string) {
   ctx.beginPath()
   for (let index = 0; index < 10; index += 1) {
@@ -146,6 +134,7 @@ function endpoint(node: SimNode | string): SimNode | undefined {
 export function GraphPage({
   accounts,
   favorites,
+  archived,
   snapshots,
   onScan,
   onScanProfile,
@@ -154,6 +143,7 @@ export function GraphPage({
 }: {
   accounts: ProfileAccount[]
   favorites: string[]
+  archived: string[]
   snapshots: unknown[]
   onScan: () => void
   onScanProfile: (handle: string) => void
@@ -167,6 +157,8 @@ export function GraphPage({
   const [selectedId, setSelectedId] = useState('')
   const [query, setQuery] = useState('')
   const [size, setSize] = useState<Size>({ width: 0, height: 0 })
+  const [relationsOnly, setRelationsOnly] = useState(false)
+  const [nodeFilters, setNodeFilters] = useState<Record<string, NodeVisibility>>({})
 
   const wrapperRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -190,7 +182,33 @@ export function GraphPage({
 
   const favoriteSet = useMemo(() => new Set(favorites), [favorites])
   const hasData = accounts.length > 0 || favorites.length > 0
-  const selectedNode = data?.nodes.find((node) => node.id === selectedId)
+  const visibleGraph = useMemo(() => {
+    if (!data) return null
+    const anchorIds = new Set(data.nodes.filter((node) => node.kind !== 'connection').map((node) => node.id))
+    const edges = data.edges.filter((edge) => {
+      if (relationsOnly) return edge.mutual || (anchorIds.has(edge.source) && anchorIds.has(edge.target))
+      const sourceFilter = nodeFilters[edge.source] ?? ALL_VISIBLE
+      const targetFilter = nodeFilters[edge.target] ?? ALL_VISIBLE
+      if (edge.mutual) return sourceFilter.mutual && targetFilter.mutual
+      return sourceFilter.following && targetFilter.followers
+    })
+    const connected = new Set(edges.flatMap((edge) => [edge.source, edge.target]))
+    const nodes = data.nodes.filter((node) => node.kind !== 'connection' || connected.has(node.id))
+    return {
+      ...data,
+      nodes,
+      edges,
+      stats: {
+        tracked: nodes.filter((node) => node.tracked).length,
+        favorites: nodes.filter((node) => node.favorite).length,
+        connections: nodes.filter((node) => node.kind === 'connection').length,
+        totalConnections: data.stats.totalConnections,
+        edges: edges.length,
+      },
+    }
+  }, [data, nodeFilters, relationsOnly])
+  const selectedNode = visibleGraph?.nodes.find((node) => node.id === selectedId)
+  const selectedFilter = selectedNode ? nodeFilters[selectedNode.id] ?? ALL_VISIBLE : ALL_VISIBLE
 
   useEffect(() => {
     let cancelled = false
@@ -208,7 +226,7 @@ export function GraphPage({
         setLoading(false)
       })
     return () => { cancelled = true }
-  }, [favorites, reloadKey, snapshots])
+  }, [archived, favorites, reloadKey, snapshots])
 
   useEffect(() => {
     if (!wrapperRef.current) return
@@ -224,60 +242,38 @@ export function GraphPage({
   }, [])
 
   useEffect(() => {
-    if (data && selectedId && !data.nodes.some((node) => node.id === selectedId)) setSelectedId('')
-  }, [data, selectedId])
+    if (visibleGraph && selectedId && !visibleGraph.nodes.some((node) => node.id === selectedId)) setSelectedId('')
+  }, [selectedId, visibleGraph])
 
   useEffect(() => {
-    if (!data || !size.width || !size.height) return
+    if (!visibleGraph || !size.width || !size.height) return
     const width = size.width
     const height = size.height
     const centerX = width / 2
     const centerY = height / 2
     const nodeById = new Map<string, SimNode>()
-    const anchors = data.nodes.filter((node) => node.kind !== 'connection')
-    const anchorHomes = new Map<string, { x: number; y: number }>()
-    if (width < 700 && anchors.length > 1) {
-      const columns = 2
-      const rows = Math.ceil(anchors.length / columns)
-      anchors.forEach((anchor, index) => {
-        const column = index % columns
-        const row = Math.floor(index / columns)
-        anchorHomes.set(anchor.id, {
-          x: width * (0.27 + column * 0.46),
-          y: rows === 1 ? centerY : height * (0.25 + (row / (rows - 1)) * 0.5),
-        })
-      })
-    } else if (anchors.length <= 4) {
-      anchors.forEach((anchor, index) => {
-        const x = anchors.length === 1 ? centerX : width * (0.16 + (index / (anchors.length - 1)) * 0.68)
-        anchorHomes.set(anchor.id, { x, y: centerY })
-      })
-    } else {
-      const columns = Math.ceil(Math.sqrt(anchors.length))
-      const rows = Math.ceil(anchors.length / columns)
-      anchors.forEach((anchor, index) => {
-        const column = index % columns
-        const row = Math.floor(index / columns)
-        anchorHomes.set(anchor.id, {
-          x: width * (0.18 + (column / Math.max(1, columns - 1)) * 0.64),
-          y: height * (0.22 + (row / Math.max(1, rows - 1)) * 0.56),
-        })
-      })
-    }
+    const anchors = visibleGraph.nodes.filter((node) => node.kind !== 'connection')
+    const anchorRadius = anchors.length <= 1
+      ? 0
+      : anchors.length === 2
+        ? Math.min(width * 0.24, height * 0.34)
+        : Math.max(96, Math.min(width, height) * 0.23)
 
-    const nodes: SimNode[] = data.nodes.map((node, index) => {
+    const nodes: SimNode[] = visibleGraph.nodes.map((node, index) => {
       const previous = positionsRef.current.get(node.id)
-      const home = anchorHomes.get(node.id)
-      if (previous) {
+      if (previous) return { ...node, x: previous.x, y: previous.y }
+      if (node.kind !== 'connection') {
+        const anchorIndex = anchors.findIndex((anchor) => anchor.id === node.id)
+        const angle = anchors.length <= 1
+          ? 0
+          : anchors.length === 2
+            ? (anchorIndex === 0 ? Math.PI : 0)
+            : -Math.PI / 2 + (anchorIndex / Math.max(1, anchors.length)) * Math.PI * 2
         return {
           ...node,
-          x: previous.x,
-          y: previous.y,
-          ...(home ? { homeX: home.x, homeY: home.y } : {}),
+          x: centerX + Math.cos(angle) * anchorRadius,
+          y: centerY + Math.sin(angle) * anchorRadius,
         }
-      }
-      if (node.kind !== 'connection' && home) {
-        return { ...node, x: home.x, y: home.y, homeX: home.x, homeY: home.y }
       }
       const seed = hashAngle(node.id)
       return {
@@ -298,7 +294,7 @@ export function GraphPage({
       node.y = (anchor.y ?? centerY) + Math.sin(seed.angle) * seed.distance
     }
 
-    const links: SimLink[] = data.edges.flatMap((edge) => {
+    const links: SimLink[] = visibleGraph.edges.flatMap((edge) => {
       const source = nodeById.get(edge.source)
       const target = nodeById.get(edge.target)
       if (!source || !target) return []
@@ -333,7 +329,6 @@ export function GraphPage({
       .force('y', forceY(centerY).strength(0.012))
       .force('collide', forceCollide<SimNode>((node) => nodeRadius(node) + 8).iterations(2))
       .force('cluster', createClusterForce(0.045))
-      .force('home', createHomeForce(0.11))
       .alpha(0.9)
       .alphaDecay(0.025)
       .velocityDecay(0.38)
@@ -354,7 +349,7 @@ export function GraphPage({
       simulation.stop()
       if (simulationRef.current === simulation) simulationRef.current = null
     }
-  }, [data, size])
+  }, [size, visibleGraph])
 
   function fitToView(redraw = false) {
     const nodes = nodesRef.current
@@ -428,6 +423,14 @@ export function GraphPage({
     setSelectedId('')
     simulationRef.current?.alpha(0.95).restart()
     drawRef.current()
+  }
+
+  function toggleNodeFilter(kind: keyof NodeVisibility) {
+    if (!selectedNode || relationsOnly) return
+    setNodeFilters((current) => {
+      const filter = current[selectedNode.id] ?? ALL_VISIBLE
+      return { ...current, [selectedNode.id]: { ...filter, [kind]: !filter[kind] } }
+    })
   }
 
   function screenPoint(event: ReactPointerEvent<HTMLCanvasElement>): { x: number; y: number } {
@@ -785,11 +788,11 @@ export function GraphPage({
   }, [hoverRef, query, selectedId, size])
 
   const relationshipCounts = useMemo(() => {
-    if (!data || !selectedNode) return { following: 0, followers: 0, mutual: 0 }
+    if (!visibleGraph || !selectedNode) return { following: 0, followers: 0, mutual: 0 }
     let followingCount = 0
     let followersCount = 0
     let mutualCount = 0
-    for (const edge of data.edges) {
+    for (const edge of visibleGraph.edges) {
       if (edge.mutual) {
         if (edge.source === selectedNode.id || edge.target === selectedNode.id) {
           followingCount += 1
@@ -800,7 +803,7 @@ export function GraphPage({
       else if (edge.target === selectedNode.id) followersCount += 1
     }
     return { following: followingCount, followers: followersCount, mutual: mutualCount }
-  }, [data, selectedNode])
+  }, [selectedNode, visibleGraph])
 
   if (!hasData) {
     return (
@@ -821,9 +824,12 @@ export function GraphPage({
         <header className="graph-head">
           <div>
             <h2>Mapa de relações</h2>
-            <p>{data ? `${plural(data.stats.tracked, 'monitorado', 'monitorados')} · ${plural(data.stats.favorites, 'favorito', 'favoritos')} · ${plural(data.stats.connections, 'conexão', 'conexões')} · ${plural(data.stats.edges, 'relação', 'relações')}` : 'Montando o mapa…'}</p>
+            <p>{visibleGraph ? `${plural(visibleGraph.stats.tracked, 'monitorado', 'monitorados')} · ${plural(visibleGraph.stats.favorites, 'favorito', 'favoritos')} · ${plural(visibleGraph.stats.connections, 'conexão', 'conexões')} · ${plural(visibleGraph.stats.edges, 'relação', 'relações')}${relationsOnly ? ' · apenas relações' : ''}` : 'Montando o mapa…'}</p>
           </div>
           <div className="graph-actions">
+            <button className={`graph-relations-toggle ${relationsOnly ? 'is-active' : ''}`} onClick={() => setRelationsOnly((value) => !value)} aria-pressed={relationsOnly} title="Mostrar apenas relações mútuas ou entre perfis monitorados">
+              <Filter size={14} /> Apenas relações
+            </button>
             <label className="graph-search">
               <Search size={14} />
               <input
@@ -897,6 +903,15 @@ export function GraphPage({
                 <span><strong>{relationshipCounts.mutual}</strong> {relationshipCounts.mutual === 1 ? 'mútuo' : 'mútuos'}</span>
               </div>
               {selectedNode.capturedAt && <p className="graph-panel__date">Última verificação em {formatDate(selectedNode.capturedAt)} às {formatTime(selectedNode.capturedAt)}</p>}
+              <div className="graph-panel__filters">
+                <span className="graph-panel__filters-title">Mostrar neste nó</span>
+                <div className="graph-node-filters">
+                  <button className={`graph-node-filter ${selectedFilter.following ? 'is-active' : ''}`} onClick={() => toggleNodeFilter('following')} disabled={relationsOnly} aria-pressed={selectedFilter.following}>Segue</button>
+                  <button className={`graph-node-filter ${selectedFilter.followers ? 'is-active' : ''}`} onClick={() => toggleNodeFilter('followers')} disabled={relationsOnly} aria-pressed={selectedFilter.followers}>Seguidores</button>
+                  <button className={`graph-node-filter ${selectedFilter.mutual ? 'is-active' : ''}`} onClick={() => toggleNodeFilter('mutual')} disabled={relationsOnly} aria-pressed={selectedFilter.mutual}>Mútuos</button>
+                </div>
+                {relationsOnly && <p className="graph-panel__filter-note">O filtro global “Apenas relações” está ativo.</p>}
+              </div>
               <div className="graph-panel__actions">
                 <button className="button button--accent button--small" onClick={() => onScanProfile(selectedNode.id)}><ScanLine size={14} /> Verificar</button>
                 <button className="button button--outline button--small" onClick={() => onToggleFavorite(selectedNode.id)}><Star size={14} fill={favoriteSet.has(selectedNode.id) ? 'currentColor' : 'none'} /> {favoriteSet.has(selectedNode.id) ? 'Remover favorito' : 'Favoritar'}</button>

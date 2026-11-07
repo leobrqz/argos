@@ -87,6 +87,10 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       handle TEXT PRIMARY KEY,
       created_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS archived_profiles (
+      handle TEXT PRIMARY KEY,
+      archived_at INTEGER NOT NULL
+    );
   `)
 
   const selectAccount = db.prepare('SELECT handle, created_at FROM accounts WHERE handle = ?')
@@ -114,6 +118,9 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
   const selectFavorites = db.prepare('SELECT handle FROM favorites ORDER BY handle ASC')
   const insertFavorite = db.prepare('INSERT INTO favorites (handle, created_at) VALUES (?, ?) ON CONFLICT(handle) DO NOTHING')
   const deleteFavorite = db.prepare('DELETE FROM favorites WHERE handle = ?')
+  const selectArchived = db.prepare('SELECT handle FROM archived_profiles ORDER BY archived_at DESC, handle ASC')
+  const insertArchived = db.prepare('INSERT INTO archived_profiles (handle, archived_at) VALUES (?, ?) ON CONFLICT(handle) DO NOTHING')
+  const deleteArchived = db.prepare('DELETE FROM archived_profiles WHERE handle = ?')
   const edgeCache = new Map()
   let graphCache = null
   const MAX_GRAPH_CONNECTIONS = 320
@@ -150,6 +157,25 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     return loadFavorites()
   }
 
+  function loadArchived() {
+    return selectArchived.all().map((row) => row.handle)
+  }
+
+  function archiveProfile(handleInput) {
+    const handle = normalizeHandle(handleInput)
+    if (!handle) throw new Error('Digite um @ válido para arquivar.')
+    insertArchived.run(handle, Date.now())
+    graphCache = null
+    return loadArchived()
+  }
+
+  function unarchiveProfile(handleInput) {
+    const handle = normalizeHandle(handleInput)
+    if (handle) deleteArchived.run(handle)
+    graphCache = null
+    return loadArchived()
+  }
+
   function snapshotListsCached(snapshotKey) {
     let lists = edgeCache.get(snapshotKey)
     if (!lists) {
@@ -167,12 +193,14 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     const latest = new Map()
     const snapshotCounts = new Map()
     const allSnapshots = db.prepare('SELECT * FROM snapshots ORDER BY captured_at DESC').all()
+    const archived = new Set(loadArchived())
     for (const row of allSnapshots) {
+      if (archived.has(row.account_handle)) continue
       snapshotCounts.set(row.account_handle, (snapshotCounts.get(row.account_handle) ?? 0) + 1)
       if (!latest.has(row.account_handle)) latest.set(row.account_handle, row)
     }
-    const favorites = new Set(loadFavorites())
-    const fingerprint = `${[...latest.entries()].map(([handle, row]) => `${handle}:${row.snapshot_key}`).sort().join('|')}#${[...favorites].sort().join(',')}`
+    const favorites = new Set(loadFavorites().filter((handle) => !archived.has(handle)))
+    const fingerprint = `${[...latest.entries()].map(([handle, row]) => `${handle}:${row.snapshot_key}`).sort().join('|')}#${[...favorites].sort().join(',')}#${[...archived].sort().join(',')}`
     if (graphCache?.fingerprint === fingerprint) return graphCache.value
 
     const nodes = new Map()
@@ -199,6 +227,7 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     }
     const addEdge = (source, target) => {
       if (!source || !target || source === target) return
+      if (archived.has(source) || archived.has(target)) return
       ensureNode(source)
       ensureNode(target)
       const key = `${source}\u0000${target}`
@@ -358,6 +387,7 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       snapshots,
       lists,
       favorites: loadFavorites(),
+      archived: loadArchived(),
     }
   }
 
@@ -387,6 +417,14 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
 
     const favoriteHandles = Array.isArray(backup.favorites)
       ? backup.favorites.flatMap((item) => {
+        const raw = typeof item === 'string' ? item : item && typeof item.handle === 'string' ? item.handle : ''
+        const handle = normalizeHandle(raw)
+        return handle ? [handle] : []
+      })
+      : []
+
+    const archivedHandles = Array.isArray(backup.archived)
+      ? backup.archived.flatMap((item) => {
         const raw = typeof item === 'string' ? item : item && typeof item.handle === 'string' ? item.handle : ''
         const handle = normalizeHandle(raw)
         return handle ? [handle] : []
@@ -451,6 +489,7 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
         }
       }
       for (const handle of favoriteHandles) insertFavorite.run(handle, Date.now())
+      for (const handle of archivedHandles) insertArchived.run(handle, Date.now())
       db.exec('COMMIT')
     } catch (error) {
       db.exec('ROLLBACK')
@@ -469,6 +508,7 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       db.prepare('DELETE FROM lists WHERE snapshot_key IN (SELECT snapshot_key FROM snapshots WHERE account_handle = ?)').run(handle)
       db.prepare('DELETE FROM snapshots WHERE account_handle = ?').run(handle)
       const result = db.prepare('DELETE FROM accounts WHERE handle = ?').run(handle)
+      deleteArchived.run(handle)
       db.exec('COMMIT')
       graphCache = null
       return Number(result.changes) > 0
@@ -488,6 +528,9 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     loadFavorites,
     addFavorite,
     removeFavorite,
+    loadArchived,
+    archiveProfile,
+    unarchiveProfile,
     getGraph,
     saveSnapshot,
     createBackup,

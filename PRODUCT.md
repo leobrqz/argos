@@ -36,6 +36,8 @@ The user keeps an Instagram session active in Firefox, enters a handle or profil
 - Provide a profiles overview listing every monitored account with its latest verification, current counts, deltas and verification count, while keeping the account selector available.
 - Provide a force-directed relationship graph of monitored profiles, favorites and their followers/following, with directed, color-coded edges, automatic clustering, search, zoom, dragging and per-node details.
 - Persist favorites locally, surface them on the profiles page and graph, and expose a per-profile scan action from cards and graph nodes.
+- Archive profiles without deleting their snapshots; archived profiles disappear from active lists, comparisons and graph relations and can be restored from an archived view.
+- Filter graph relationships globally (mutual or between monitored profiles only) and per node (following, followers, mutual), with the global filter overriding node preferences.
 - Import a legacy browser archive automatically when the local file is empty, and accept backups from the previous app version.
 - Distinguish a partial list caused by the chosen limit from a list limited by Instagram itself.
 - Do not publish content, send messages, or perform actions on the inspected profile. Reading very large lists or reading too frequently may be temporarily rate-limited by Instagram.

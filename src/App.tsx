@@ -42,6 +42,9 @@ import {
   addFavorite,
   removeFavorite,
   loadFavorites,
+  archiveProfile,
+  unarchiveProfile,
+  loadArchived,
   type ProfileAccount,
   type Snapshot,
   type SnapshotLists,
@@ -61,7 +64,7 @@ import {
   type ScanProgress,
 } from './api'
 
-type View = 'overview' | 'profiles' | 'graph' | 'history' | 'network'
+type View = 'overview' | 'profiles' | 'archived' | 'graph' | 'history' | 'network'
 type Notice = { kind: 'success' | 'error' | 'info'; message: string }
 const numberFormatter = new Intl.NumberFormat('pt-BR')
 const initialProgress: ScanProgress = { stage: 'starting', followers: 0, following: 0, message: 'Preparando a verificação…' }
@@ -609,8 +612,11 @@ function ProfilesPage({
   accounts,
   snapshots,
   favorites,
+  archived,
   onOpenProfile,
   onToggleFavorite,
+  onArchive,
+  onOpenArchived,
   onScan,
   onScanProfile,
   connection,
@@ -619,8 +625,11 @@ function ProfilesPage({
   accounts: ProfileAccount[]
   snapshots: Snapshot[]
   favorites: string[]
+  archived: string[]
   onOpenProfile: (handle: string) => void
   onToggleFavorite: (handle: string) => void
+  onArchive: (handle: string) => void
+  onOpenArchived: () => void
   onScan: () => void
   onScanProfile: (handle: string) => void
   connection: ConnectionStatus
@@ -633,7 +642,7 @@ function ProfilesPage({
       .sort((a, b) => b.capturedAt - a.capturedAt)
     return { account, history, latest: history[0], previous: history[1] }
   }).sort((a, b) => (b.latest?.capturedAt ?? 0) - (a.latest?.capturedAt ?? 0)), [accounts, snapshots])
-  const favoriteRows = useMemo(() => favorites.map((handle) => {
+  const favoriteRows = useMemo(() => favorites.filter((handle) => !archived.includes(handle)).map((handle) => {
     const history = snapshots
       .filter((snapshot) => snapshot.accountHandle === handle)
       .sort((a, b) => b.capturedAt - a.capturedAt)
@@ -642,14 +651,27 @@ function ProfilesPage({
       account: accounts.find((item) => item.handle === handle),
       latest: history[0],
     }
-  }).sort((a, b) => (b.latest?.capturedAt ?? 0) - (a.latest?.capturedAt ?? 0) || a.handle.localeCompare(b.handle)), [accounts, favorites, snapshots])
+  }).sort((a, b) => (b.latest?.capturedAt ?? 0) - (a.latest?.capturedAt ?? 0) || a.handle.localeCompare(b.handle)), [accounts, archived, favorites, snapshots])
 
-  if (profiles.length === 0 && favorites.length === 0) {
+  if (profiles.length === 0 && favoriteRows.length === 0 && archived.length === 0) {
     return <EmptyWorkspace onScan={onScan} connection={connection} onOpenConnection={onOpenConnection} title="Nenhum perfil acompanhado" description="Faça a primeira verificação ou favorite um perfil para começar a acompanhar." />
   }
 
   return (
     <div className="profiles-page">
+      <div className="profiles-toolbar">
+        <span>{count(profiles.length)} {profiles.length === 1 ? 'perfil ativo' : 'perfis ativos'}</span>
+        <button className="text-button" onClick={onOpenArchived}><Archive size={14} /> Arquivados{archived.length ? ` (${count(archived.length)})` : ''}</button>
+      </div>
+
+      {profiles.length === 0 && favoriteRows.length === 0 ? (
+        <div className="profiles-empty-state">
+          <strong>Todos os perfis estão arquivados</strong>
+          <span>Eles continuam salvos e podem ser desarquivados a qualquer momento.</span>
+          <button className="text-button" onClick={onOpenArchived}>Ver arquivados</button>
+        </div>
+      ) : null}
+
       {profiles.length > 0 && (
         <div className="profiles-grid">
           {profiles.map(({ account, history, latest, previous }) => {
@@ -664,9 +686,14 @@ function ProfilesPage({
                     <strong>@{account.handle}</strong>
                     <small>{latest ? `Atualizado em ${formatDate(latest.capturedAt)} · ${formatTime(latest.capturedAt)}` : 'Nenhuma verificação ainda'}</small>
                   </span>
-                  <button className={`profile-star ${isFavorite ? 'is-active' : ''}`} onClick={() => onToggleFavorite(account.handle)} aria-label={isFavorite ? `Remover @${account.handle} dos favoritos` : `Favoritar @${account.handle}`} title={isFavorite ? 'Remover dos favoritos' : 'Favoritar'}>
-                    <Star size={16} fill={isFavorite ? 'currentColor' : 'none'} />
-                  </button>
+                  <div className="profile-card__top-actions">
+                    <button className={`profile-star ${isFavorite ? 'is-active' : ''}`} onClick={() => onToggleFavorite(account.handle)} aria-label={isFavorite ? `Remover @${account.handle} dos favoritos` : `Favoritar @${account.handle}`} title={isFavorite ? 'Remover dos favoritos' : 'Favoritar'}>
+                      <Star size={16} fill={isFavorite ? 'currentColor' : 'none'} />
+                    </button>
+                    <button className="profile-archive" onClick={() => onArchive(account.handle)} aria-label={`Arquivar @${account.handle}`} title="Arquivar perfil">
+                      <Archive size={15} />
+                    </button>
+                  </div>
                 </div>
                 <div className="profile-card__metrics">
                   <span className="profile-metric">
@@ -712,6 +739,64 @@ function ProfilesPage({
                   <button className="button button--outline button--small" onClick={() => onScanProfile(handle)}><ScanLine size={13} /> Verificar</button>
                   <button className="icon-button" onClick={() => onToggleFavorite(handle)} aria-label={`Remover @${handle} dos favoritos`}><Star size={15} fill="currentColor" /></button>
                 </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  )
+}
+
+function ArchivedPage({
+  archived,
+  accounts,
+  snapshots,
+  onUnarchive,
+  onBack,
+}: {
+  archived: string[]
+  accounts: ProfileAccount[]
+  snapshots: Snapshot[]
+  onUnarchive: (handle: string) => void
+  onBack: () => void
+}) {
+  const rows = archived.map((handle) => {
+    const history = snapshots
+      .filter((snapshot) => snapshot.accountHandle === handle)
+      .sort((a, b) => b.capturedAt - a.capturedAt)
+    return {
+      handle,
+      account: accounts.find((item) => item.handle === handle),
+      latest: history[0],
+    }
+  }).sort((a, b) => a.handle.localeCompare(b.handle))
+
+  return (
+    <div className="archived-page">
+      <section className="archived-card">
+        <div className="archived-head">
+          <button className="text-button" onClick={onBack}><ArrowLeft size={14} /> Perfis</button>
+          <div><h2>Perfis arquivados</h2><p>{count(rows.length)} {rows.length === 1 ? 'perfil guardado' : 'perfis guardados'} fora do grafo e das relações.</p></div>
+        </div>
+        {rows.length === 0 ? (
+          <div className="archived-empty"><strong>Nenhum perfil arquivado</strong><span>Perfis arquivados continuam salvos e podem voltar a qualquer momento.</span></div>
+        ) : (
+          <div className="archived-list">
+            {rows.map(({ handle, account, latest }) => (
+              <div className="archived-row" key={handle}>
+                <span className="profile-card__avatar">{handle.slice(0, 1).toUpperCase()}</span>
+                <span className="archived-row__main">
+                  <strong>@{handle}</strong>
+                  <small>{latest ? `Última verificação em ${formatDate(latest.capturedAt)} · ${formatTime(latest.capturedAt)}` : account ? 'Salvo no arquivo local' : 'Ainda sem verificação própria'}</small>
+                </span>
+                {latest && (
+                  <span className="archived-row__counts">
+                    <span>{count(latest.followersCount)} seguidores</span>
+                    <span>{count(latest.followingCount)} seguindo</span>
+                  </span>
+                )}
+                <button className="button button--outline button--small" onClick={() => onUnarchive(handle)}><Archive size={14} /> Desarquivar</button>
               </div>
             ))}
           </div>
@@ -982,6 +1067,7 @@ export default function App() {
   const [view, setView] = useState<View>('overview')
   const [ready, setReady] = useState(false)
   const [favorites, setFavorites] = useState<string[]>([])
+  const [archived, setArchived] = useState<string[]>([])
   const [scanOpen, setScanOpen] = useState(false)
   const [scanTarget, setScanTarget] = useState('')
   const [scanning, setScanning] = useState(false)
@@ -1025,6 +1111,7 @@ export default function App() {
 
   useEffect(() => {
     loadFavorites().then(setFavorites).catch(() => { /* O grafo funciona sem favoritos. */ })
+    loadArchived().then(setArchived).catch(() => { /* Nenhum perfil arquivado. */ })
   }, [])
 
   useEffect(() => {
@@ -1032,6 +1119,14 @@ export default function App() {
       try { localStorage.setItem('argos.activeHandle', activeHandle) } catch { /* O histórico funciona sem persistir a seleção. */ }
     }
   }, [activeHandle])
+
+  useEffect(() => {
+    if (!activeHandle || !archived.includes(activeHandle)) return
+    const next = accounts.find((account) => !archived.includes(account.handle))?.handle ?? ''
+    setActiveHandle(next)
+    setNetworkSnapshotKey('')
+    setView('profiles')
+  }, [accounts, activeHandle, archived])
 
   useEffect(() => {
     let cancelled = false
@@ -1051,14 +1146,16 @@ export default function App() {
   const activeSnapshots = useMemo(() => snapshots
     .filter((snapshot) => snapshot.accountHandle === activeHandle)
     .sort((a, b) => b.capturedAt - a.capturedAt), [activeHandle, snapshots])
+  const activeAccounts = useMemo(() => accounts.filter((account) => !archived.includes(account.handle)), [accounts, archived])
   const latest = activeSnapshots[0]
   const previous = activeSnapshots[1]
   const networkSnapshot = networkSnapshotKey ? activeSnapshots.find((snapshot) => snapshot.snapshotKey === networkSnapshotKey) : undefined
-  const pageTitle = view === 'overview' ? 'Painel' : view === 'profiles' ? 'Perfis' : view === 'graph' ? 'Grafo' : view === 'history' ? 'Histórico' : 'Listas'
+  const pageTitle = view === 'overview' ? 'Painel' : view === 'profiles' ? 'Perfis' : view === 'archived' ? 'Arquivados' : view === 'graph' ? 'Grafo' : view === 'history' ? 'Histórico' : 'Listas'
   const topbarContext = view === 'profiles'
-    ? `${count(accounts.length)} ${accounts.length === 1 ? 'acompanhado' : 'acompanhados'}`
-    : view === 'graph' ? 'Relações entre perfis'
-      : activeHandle ? `@${activeHandle}` : ''
+    ? `${count(activeAccounts.length)} ${activeAccounts.length === 1 ? 'acompanhado' : 'acompanhados'}`
+    : view === 'archived' ? `${count(archived.length)} ${archived.length === 1 ? 'arquivado' : 'arquivados'}`
+      : view === 'graph' ? 'Relações entre perfis'
+        : activeHandle ? `@${activeHandle}` : ''
 
   useEffect(() => {
     const historyNewer = activeSnapshots.find((snapshot) => snapshot.snapshotKey === newerKey) ?? activeSnapshots[0]
@@ -1126,6 +1223,30 @@ export default function App() {
     } catch (error) {
       setFavorites(previousFavorites)
       setNotice({ kind: 'error', message: error instanceof ApiError ? error.message : 'Não consegui atualizar os favoritos.' })
+    }
+  }
+
+  const handleArchive = async (handle: string) => {
+    try {
+      const next = await archiveProfile(handle)
+      setArchived(next)
+      if (activeHandle === handle) {
+        setActiveHandle(accounts.find((account) => account.handle !== handle && !next.includes(account.handle))?.handle ?? '')
+        setNetworkSnapshotKey('')
+        setView('profiles')
+      }
+      setNotice({ kind: 'success', message: `@${handle} foi arquivado. Você pode desarquivar em Arquivados.` })
+    } catch (error) {
+      setNotice({ kind: 'error', message: error instanceof ApiError ? error.message : 'Não consegui arquivar este perfil.' })
+    }
+  }
+
+  const handleUnarchive = async (handle: string) => {
+    try {
+      setArchived(await unarchiveProfile(handle))
+      setNotice({ kind: 'success', message: `@${handle} voltou para os perfis ativos.` })
+    } catch (error) {
+      setNotice({ kind: 'error', message: error instanceof ApiError ? error.message : 'Não consegui desarquivar este perfil.' })
     }
   }
 
@@ -1299,6 +1420,9 @@ export default function App() {
       const backup = JSON.parse(await file.text()) as unknown
       const restored = await restoreBackup(backup)
       const data = await reload()
+      const [nextFavorites, nextArchived] = await Promise.all([loadFavorites(), loadArchived()])
+      setFavorites(nextFavorites)
+      setArchived(nextArchived)
       if (!activeHandle && data.accounts[0]) setActiveHandle(data.accounts[0].handle)
       setNotice({ kind: 'success', message: `${count(restored)} verificação(ões) restaurada(s) no histórico local.` })
       setDataOpen(false)
@@ -1359,12 +1483,12 @@ export default function App() {
         {accounts.length > 0 && (
           <button className="sidebar-action" onClick={beginScan}><Plus size={16} /> Nova verificação</button>
         )}
-        {accounts.length > 0 && (
+        {activeAccounts.length > 0 && (
           <div className="account-switcher">
             <label className="account-select-wrap">
               <span className="account-avatar">{activeHandle ? activeHandle.slice(0, 1).toUpperCase() : <UserRound size={15} />}</span>
               <select value={activeHandle} onChange={(event) => setAccount(event.target.value)} aria-label="Selecionar conta">
-                {accounts.map((account) => <option key={account.handle} value={account.handle}>@{account.handle}</option>)}
+                {activeAccounts.map((account) => <option key={account.handle} value={account.handle}>@{account.handle}</option>)}
               </select>
               <ChevronDown size={14} />
             </label>
@@ -1372,7 +1496,7 @@ export default function App() {
         )}
         <nav className="primary-nav" aria-label="Navegação principal">
           <button className={`nav-link ${view === 'overview' ? 'is-active' : ''}`} onClick={() => setView('overview')}><Activity size={16} /><span>Painel</span></button>
-          <button className={`nav-link ${view === 'profiles' ? 'is-active' : ''}`} onClick={() => setView('profiles')}><Users size={16} /><span>Perfis</span></button>
+          <button className={`nav-link ${view === 'profiles' || view === 'archived' ? 'is-active' : ''}`} onClick={() => setView('profiles')}><Users size={16} /><span>Perfis</span></button>
           <button className={`nav-link ${view === 'graph' ? 'is-active' : ''}`} onClick={() => setView('graph')}><Network size={16} /><span>Grafo</span></button>
           <button className={`nav-link ${view === 'history' ? 'is-active' : ''}`} onClick={goToHistory}><History size={16} /><span>Histórico</span>{activeSnapshots.length > 0 && <span className="nav-count">{count(activeSnapshots.length)}</span>}</button>
           <button className={`nav-link ${view === 'network' ? 'is-active' : ''}`} onClick={goToNetwork}><UsersRound size={16} /><span>Listas</span></button>
@@ -1395,10 +1519,11 @@ export default function App() {
           <div className={view === 'graph' ? 'page-content page-content--graph' : 'page-content'}>
             {notice && <div className={`notice notice--${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>{noticeIcon}<span>{notice.message}</span><button aria-label="Dispensar aviso" onClick={() => setNotice(null)}><X size={14} /></button></div>}
             {view === 'overview' && <Overview latest={latest} previous={previous} latestLists={latest ? listsByKey[latest.snapshotKey] : undefined} previousLists={previous ? listsByKey[previous.snapshotKey] : undefined} onGoToHistory={goToHistory} onScan={beginScan} connection={connection} onOpenConnection={openConnection} />}
-            {view === 'profiles' && <ProfilesPage accounts={accounts} snapshots={snapshots} favorites={favorites} onOpenProfile={setAccount} onToggleFavorite={toggleFavorite} onScan={beginScan} onScanProfile={beginScanFor} connection={connection} onOpenConnection={openConnection} />}
-            {view === 'graph' && <GraphPage accounts={accounts} favorites={favorites} snapshots={snapshots} onScan={beginScan} onScanProfile={beginScanFor} onToggleFavorite={toggleFavorite} onOpenProfile={setAccount} />}
+            {view === 'profiles' && <ProfilesPage accounts={activeAccounts} snapshots={snapshots} favorites={favorites} archived={archived} onOpenProfile={setAccount} onToggleFavorite={toggleFavorite} onArchive={handleArchive} onOpenArchived={() => setView('archived')} onScan={beginScan} onScanProfile={beginScanFor} connection={connection} onOpenConnection={openConnection} />}
+            {view === 'archived' && <ArchivedPage archived={archived} accounts={accounts} snapshots={snapshots} onUnarchive={handleUnarchive} onBack={() => setView('profiles')} />}
+            {view === 'graph' && <GraphPage accounts={activeAccounts} favorites={favorites} archived={archived} snapshots={snapshots} onScan={beginScan} onScanProfile={beginScanFor} onToggleFavorite={toggleFavorite} onOpenProfile={setAccount} />}
             {view === 'history' && <HistoryPage snapshots={activeSnapshots} olderKey={olderKey} newerKey={newerKey} setOlderKey={setOlderKey} setNewerKey={setNewerKey} lists={listsByKey} onOpenSnapshot={openSnapshotLists} onScan={beginScan} />}
-            {view === 'network' && <NetworkPage snapshots={snapshots} selectedKey={networkSnapshot?.snapshotKey ?? ''} selectedLists={networkSnapshot ? listsByKey[networkSnapshot.snapshotKey] : undefined} favorites={favorites} onToggleFavorite={toggleFavorite} onSelectSnapshot={openSnapshotLists} onBack={() => setNetworkSnapshotKey('')} onScan={beginScan} connection={connection} onOpenConnection={openConnection} />}
+            {view === 'network' && <NetworkPage snapshots={snapshots.filter((snapshot) => !archived.includes(snapshot.accountHandle))} selectedKey={networkSnapshot?.snapshotKey ?? ''} selectedLists={networkSnapshot ? listsByKey[networkSnapshot.snapshotKey] : undefined} favorites={favorites} onToggleFavorite={toggleFavorite} onSelectSnapshot={openSnapshotLists} onBack={() => setNetworkSnapshotKey('')} onScan={beginScan} connection={connection} onOpenConnection={openConnection} />}
           </div>
         )}
       </main>

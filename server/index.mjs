@@ -276,6 +276,32 @@ app.delete('/api/favorites/:handle', (request, response) => {
   }
 })
 
+app.get('/api/archived', (request, response) => {
+  response.json({ archived: archive.loadArchived() })
+})
+
+app.put('/api/archived/:handle', (request, response) => {
+  try {
+    const archived = archive.archiveProfile(request.params.handle)
+    return response.json({ archived })
+  } catch (error) {
+    return response.status(400).json({
+      error: { code: 'archive_profile_failed', message: error instanceof Error ? error.message : 'Não consegui arquivar este perfil.' },
+    })
+  }
+})
+
+app.delete('/api/archived/:handle', (request, response) => {
+  try {
+    const archived = archive.unarchiveProfile(request.params.handle)
+    return response.json({ archived })
+  } catch (error) {
+    return response.status(500).json({
+      error: { code: 'unarchive_profile_failed', message: error instanceof Error ? error.message : 'Não consegui desarquivar este perfil.' },
+    })
+  }
+})
+
 app.get('/api/graph', (request, response) => {
   try {
     response.json(archive.getGraph())

@@ -14,6 +14,7 @@ import {
   ArrowUpRight,
   ChevronDown,
   Filter,
+  Magnet,
   Maximize2,
   Minus,
   Move,
@@ -55,6 +56,9 @@ const SURFACE = '#fbfbfa'
 const GRID = '#eceef0'
 const FREE_MODE_KEY = 'argos.graph.freeMode'
 const FREE_POSITIONS_KEY = 'argos.graph.positions.v1'
+const MAGNETISM_KEY = 'argos.graph.magnetism'
+const GLOBAL_FILTERS_KEY = 'argos.graph.globalFilters.v1'
+const NODE_FILTERS_KEY = 'argos.graph.nodeFilters.v1'
 
 type SavedPosition = { x: number; y: number }
 
@@ -63,6 +67,14 @@ function readFreeMode(): boolean {
     return localStorage.getItem(FREE_MODE_KEY) === '1'
   } catch {
     return false
+  }
+}
+
+function readMagnetism(): boolean {
+  try {
+    return localStorage.getItem(MAGNETISM_KEY) !== '0'
+  } catch {
+    return true
   }
 }
 
@@ -79,6 +91,48 @@ function readFreePositions(): Record<string, SavedPosition> {
       }
     }
     return positions
+  } catch {
+    return {}
+  }
+}
+
+function readGlobalFilters(): GlobalFilters {
+  try {
+    const raw = localStorage.getItem(GLOBAL_FILTERS_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<GlobalFilters>
+      if (parsed && typeof parsed === 'object') {
+        return {
+          enabled: Boolean(parsed.enabled),
+          following: typeof parsed.following === 'boolean' ? parsed.following : DEFAULT_GLOBAL_FILTERS.following,
+          followers: typeof parsed.followers === 'boolean' ? parsed.followers : DEFAULT_GLOBAL_FILTERS.followers,
+          mutual: typeof parsed.mutual === 'boolean' ? parsed.mutual : DEFAULT_GLOBAL_FILTERS.mutual,
+          connectProfiles: typeof parsed.connectProfiles === 'boolean' ? parsed.connectProfiles : DEFAULT_GLOBAL_FILTERS.connectProfiles,
+        }
+      }
+    }
+  } catch { /* use defaults */ }
+  if (readFreeMode()) {
+    return { enabled: true, following: true, followers: true, mutual: true, connectProfiles: true }
+  }
+  return DEFAULT_GLOBAL_FILTERS
+}
+
+function readNodeFilters(): Record<string, NodeVisibility> {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(NODE_FILTERS_KEY) ?? '{}')
+    if (!parsed || typeof parsed !== 'object') return {}
+    const filters: Record<string, NodeVisibility> = {}
+    for (const [id, value] of Object.entries(parsed)) {
+      if (!value || typeof value !== 'object') continue
+      const candidate = value as Partial<NodeVisibility>
+      filters[id] = {
+        following: typeof candidate.following === 'boolean' ? candidate.following : true,
+        followers: typeof candidate.followers === 'boolean' ? candidate.followers : true,
+        mutual: typeof candidate.mutual === 'boolean' ? candidate.mutual : true,
+      }
+    }
+    return filters
   } catch {
     return {}
   }
@@ -197,10 +251,11 @@ export function GraphPage({
   const [selectedId, setSelectedId] = useState('')
   const [query, setQuery] = useState('')
   const [size, setSize] = useState<Size>({ width: 0, height: 0 })
-  const [globalFilters, setGlobalFilters] = useState<GlobalFilters>(DEFAULT_GLOBAL_FILTERS)
+  const [globalFilters, setGlobalFilters] = useState<GlobalFilters>(readGlobalFilters)
   const [filterOpen, setFilterOpen] = useState(false)
-  const [nodeFilters, setNodeFilters] = useState<Record<string, NodeVisibility>>({})
+  const [nodeFilters, setNodeFilters] = useState<Record<string, NodeVisibility>>(readNodeFilters)
   const [freeMode, setFreeMode] = useState(readFreeMode)
+  const [magnetism, setMagnetism] = useState(readMagnetism)
   const [initialFreePositions] = useState(readFreePositions)
 
   const wrapperRef = useRef<HTMLDivElement>(null)
@@ -217,12 +272,16 @@ export function GraphPage({
   const dragRef = useRef<{
     kind: 'node' | 'pan'
     node?: SimNode
+    companions?: SimNode[]
+    grabX: number
+    grabY: number
     startX: number
     startY: number
     lastX: number
     lastY: number
     moved: boolean
   } | null>(null)
+  const drawFrameRef = useRef(0)
 
   const favoriteSet = useMemo(() => new Set(favorites), [favorites])
   const hasData = accounts.length > 0 || favorites.length > 0
@@ -358,7 +417,7 @@ export function GraphPage({
     for (const node of nodes) nodeById.set(node.id, node)
     for (const node of nodes) {
       if (node.kind !== 'connection' || !nodeById.has(node.groupId)) continue
-      if (positionsRef.current.has(node.id)) continue
+      if (positionsRef.current.has(node.id) || freePositionsRef.current[node.id]) continue
       const anchor = nodeById.get(node.groupId)
       if (!anchor) continue
       const seed = hashAngle(node.id)
@@ -488,7 +547,7 @@ export function GraphPage({
       x: screenX - worldX * nextK,
       y: screenY - worldY * nextK,
     }
-    drawRef.current()
+    requestDraw()
   }
 
   function reorganize() {
@@ -520,6 +579,14 @@ export function GraphPage({
     setGlobalFilters((current) => ({ ...current, ...patch, enabled: true }))
   }
 
+  function requestDraw() {
+    if (drawFrameRef.current) return
+    drawFrameRef.current = requestAnimationFrame(() => {
+      drawFrameRef.current = 0
+      drawRef.current()
+    })
+  }
+
   function screenPoint(event: ReactPointerEvent<HTMLCanvasElement>): { x: number; y: number } {
     const rect = event.currentTarget.getBoundingClientRect()
     return { x: event.clientX - rect.left, y: event.clientY - rect.top }
@@ -540,17 +607,37 @@ export function GraphPage({
     const point = screenPoint(event)
     const node = hitTest(point.x, point.y)
     event.currentTarget.setPointerCapture(event.pointerId)
+    let companions: SimNode[] = []
+    let grabX = 0
+    let grabY = 0
     if (node) {
+      const transform = transformRef.current
+      grabX = (node.x ?? 0) * transform.k + transform.x - point.x
+      grabY = (node.y ?? 0) * transform.k + transform.y - point.y
       if (!freeMode) {
         node.fx = node.x
         node.fy = node.y
         simulationRef.current?.alphaTarget(0.18).restart()
+      } else if (magnetism && node.kind !== 'connection') {
+        const seen = new Set<string>([node.id])
+        for (const link of linksRef.current) {
+          const source = endpoint(link.source)
+          const target = endpoint(link.target)
+          if (!source || !target) continue
+          const other = source.id === node.id ? target : target.id === node.id ? source : null
+          if (!other || other.kind !== 'connection' || seen.has(other.id)) continue
+          seen.add(other.id)
+          companions.push(other)
+        }
       }
       event.currentTarget.style.cursor = 'grabbing'
     }
     dragRef.current = {
       kind: node ? 'node' : 'pan',
       node: node ?? undefined,
+      companions,
+      grabX,
+      grabY,
       startX: point.x,
       startY: point.y,
       lastX: point.x,
@@ -567,14 +654,25 @@ export function GraphPage({
       if (distance > 3) drag.moved = true
       if (drag.kind === 'node' && drag.node) {
         const transform = transformRef.current
-        const worldX = (point.x - transform.x) / transform.k
-        const worldY = (point.y - transform.y) / transform.k
+        const worldX = (point.x + drag.grabX - transform.x) / transform.k
+        const worldY = (point.y + drag.grabY - transform.y) / transform.k
         if (freeMode) {
+          const deltaX = worldX - (drag.node.x ?? worldX)
+          const deltaY = worldY - (drag.node.y ?? worldY)
           drag.node.x = worldX
           drag.node.y = worldY
           drag.node.vx = 0
           drag.node.vy = 0
           positionsRef.current.set(drag.node.id, { x: worldX, y: worldY })
+          for (const companion of drag.companions ?? []) {
+            const nextX = (companion.x ?? 0) + deltaX
+            const nextY = (companion.y ?? 0) + deltaY
+            companion.x = nextX
+            companion.y = nextY
+            companion.vx = 0
+            companion.vy = 0
+            positionsRef.current.set(companion.id, { x: nextX, y: nextY })
+          }
         } else {
           drag.node.fx = worldX
           drag.node.fy = worldY
@@ -589,7 +687,7 @@ export function GraphPage({
       }
       drag.lastX = point.x
       drag.lastY = point.y
-      drawRef.current()
+      requestDraw()
       return
     }
     const node = hitTest(point.x, point.y)
@@ -597,7 +695,7 @@ export function GraphPage({
     event.currentTarget.style.cursor = node ? 'pointer' : 'grab'
     if (next !== hoverRef.current) {
       hoverRef.current = next
-      drawRef.current()
+      requestDraw()
     }
   }
 
@@ -618,7 +716,7 @@ export function GraphPage({
     }
     event.currentTarget.style.cursor = 'grab'
     try { event.currentTarget.releasePointerCapture(event.pointerId) } catch { /* already released */ }
-    drawRef.current()
+    requestDraw()
   }
 
   useEffect(() => {
@@ -767,7 +865,7 @@ export function GraphPage({
         const startY = sourceY + uy * (sourceRadius + 2)
         const endX = targetX - ux * (targetRadius + 4)
         const endY = targetY - uy * (targetRadius + 4)
-        const curve = isMutual ? 0 : Math.min(30, length * 0.08)
+        const curve = freeMode ? 0 : isMutual ? 0 : Math.min(30, length * 0.08)
         const controlX = (startX + endX) / 2 - uy * curve
         const controlY = (startY + endY) / 2 + ux * curve
         context.globalAlpha = focus ? (touchesFocus ? .88 : .07) : .42
@@ -888,7 +986,7 @@ export function GraphPage({
     }
     drawRef.current = draw
     draw()
-  }, [hoverRef, query, selectedId, size])
+  }, [freeMode, hoverRef, query, selectedId, size])
 
   useEffect(() => {
     if (!filterOpen) return
@@ -904,6 +1002,20 @@ export function GraphPage({
   useEffect(() => {
     try { localStorage.setItem(FREE_MODE_KEY, freeMode ? '1' : '0') } catch { /* O modo funciona só nesta sessão. */ }
   }, [freeMode])
+
+  useEffect(() => {
+    try { localStorage.setItem(MAGNETISM_KEY, magnetism ? '1' : '0') } catch { /* O modo funciona só nesta sessão. */ }
+  }, [magnetism])
+
+  useEffect(() => {
+    try { localStorage.setItem(GLOBAL_FILTERS_KEY, JSON.stringify(globalFilters)) } catch { /* O filtro continua em memória. */ }
+  }, [globalFilters])
+
+  useEffect(() => {
+    try { localStorage.setItem(NODE_FILTERS_KEY, JSON.stringify(nodeFilters)) } catch { /* Os filtros continuam em memória. */ }
+  }, [nodeFilters])
+
+  useEffect(() => () => cancelAnimationFrame(drawFrameRef.current), [])
 
   function saveFreePositions(nodes = nodesRef.current) {
     const saved = { ...freePositionsRef.current }
@@ -995,6 +1107,11 @@ export function GraphPage({
             <button className={`button button--outline button--small graph-free-toggle ${freeMode ? 'is-active' : ''}`} onClick={() => setFreeMode((value) => !value)} aria-pressed={freeMode} title={freeMode ? 'Desligar arrasto livre' : 'Arrastar nós livremente, sem física'}>
               <Move size={14} /> Arrasto livre
             </button>
+            {freeMode && (
+              <button className={`button button--outline button--small graph-magnet-toggle ${magnetism ? 'is-active' : ''}`} onClick={() => setMagnetism((value) => !value)} aria-pressed={magnetism} title="Ao arrastar um perfil, mover também suas conexões">
+                <Magnet size={14} /> Magnetismo
+              </button>
+            )}
             <button className="button button--outline button--small" onClick={reorganize} disabled={freeMode} title={freeMode ? 'Desligue o arrasto livre para reorganizar' : 'Reorganizar o grafo'}><RefreshCw size={14} /> Reorganizar</button>
             <button className="button button--outline button--small" onClick={() => fitToView(true)}><Maximize2 size={14} /> Ajustar</button>
           </div>
@@ -1007,7 +1124,7 @@ export function GraphPage({
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
-            onPointerLeave={() => { if (!dragRef.current) { hoverRef.current = null; drawRef.current() } }}
+            onPointerLeave={() => { if (!dragRef.current) { hoverRef.current = null; requestDraw() } }}
           />
           <div className="graph-legend">
             <span><i className="graph-edge is-following" /> segue</span>
@@ -1015,7 +1132,7 @@ export function GraphPage({
             <span><i className="graph-edge is-mutual" /> mútuo</span>
             <span><Star size={11} fill="currentColor" /> favorito</span>
           </div>
-          {freeMode && <div className="graph-free-note"><Move size={12} /> Arraste os nós; eles ficam onde você soltar.</div>}
+          {freeMode && <div className="graph-free-note"><Move size={12} /> {magnetism ? 'Arraste um perfil: as conexões acompanham.' : 'Arraste os nós; eles ficam onde você soltar.'}</div>}
           <div className="graph-zoom">
             <button aria-label="Aproximar" onClick={() => zoomAt(size.width / 2, size.height / 2, 1.22)}><Plus size={14} /></button>
             <button aria-label="Afastar" onClick={() => zoomAt(size.width / 2, size.height / 2, 0.82)}><Minus size={14} /></button>

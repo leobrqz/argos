@@ -55,7 +55,7 @@ A página **Grafo** desenha um canvas force-directed com os perfis monitorados, 
 
 O botão **Apenas relações** abre um filtro global com os tipos **Segue**, **Seguidores** e **Mútuos**. A opção **Caminhos entre perfis** mantém as pessoas que fazem ponte entre dois ou mais perfis acompanhados e remove as conexões isoladas que não levam a nenhum outro perfil. Ao selecionar um nó, você também pode escolher individualmente se ele mostra **Segue**, **Seguidores** e **Mútuos**; o filtro global tem prioridade e restaura essas escolhas quando é desligado.
 
-O modo **Arrasto livre** desliga a física: arraste os nós e eles ficam onde forem soltos. O modo e as posições ficam salvos no navegador e sobrevivem a recarregar a página ou a um Ctrl+Shift+R. Ao desligar o modo, a simulação volta a organizar o grafo.
+O modo **Arrasto livre** desliga a física: arraste os nós e eles ficam onde forem soltos, mantendo o ponto exato onde você pegou o nó. As arestas ficam retas nesse modo. O modo e as posições ficam salvos no navegador e sobrevivem a recarregar a página ou a um Ctrl+Shift+R, inclusive ao trocar de página e voltar. O botão **Magnetismo** move as conexões junto com o perfil arrastado, mas nunca move os perfis acompanhados; desligado, cada nó é movido individualmente. Ao desligar o arrasto livre, a simulação volta a organizar o grafo.
 
 Favoritos podem ser marcados com a estrela na visualização das listas. Eles aparecem na seção **Favoritos** de Perfis e viram nós do grafo mesmo antes de terem uma verificação própria.
 

@@ -23,7 +23,10 @@ import {
 } from 'lucide-react'
 import { loadGraph, type GraphData, type GraphNode, type ProfileAccount } from './db'
 
-type SimNode = GraphNode & SimulationNodeDatum
+type SimNode = GraphNode & SimulationNodeDatum & {
+  homeX?: number
+  homeY?: number
+}
 type SimLink = SimulationLinkDatum<SimNode> & {
   source: SimNode | string
   target: SimNode | string
@@ -81,6 +84,19 @@ function createClusterForce(strength: number): Force<SimNode, SimLink> {
       if (!anchor || anchor === node) continue
       node.vx = (node.vx ?? 0) + ((anchor.x ?? 0) - (node.x ?? 0)) * strength * alpha
       node.vy = (node.vy ?? 0) + ((anchor.y ?? 0) - (node.y ?? 0)) * strength * alpha
+    }
+  }
+  force.initialize = (value: SimNode[]) => { nodes = value }
+  return force
+}
+
+function createHomeForce(strength: number): Force<SimNode, SimLink> {
+  let nodes: SimNode[] = []
+  const force = (alpha: number) => {
+    for (const node of nodes) {
+      if (node.kind === 'connection' || node.homeX === undefined || node.homeY === undefined) continue
+      node.vx = (node.vx ?? 0) + (node.homeX - (node.x ?? 0)) * strength * alpha
+      node.vy = (node.vy ?? 0) + (node.homeY - (node.y ?? 0)) * strength * alpha
     }
   }
   force.initialize = (value: SimNode[]) => { nodes = value }
@@ -219,35 +235,55 @@ export function GraphPage({
     const centerY = height / 2
     const nodeById = new Map<string, SimNode>()
     const anchors = data.nodes.filter((node) => node.kind !== 'connection')
-    const anchorRadius = anchors.length <= 1
-      ? 0
-      : anchors.length === 2
-        ? Math.min(width * 0.24, height * 0.34)
-        : Math.max(96, Math.min(width, height) * 0.23)
+    const anchorHomes = new Map<string, { x: number; y: number }>()
+    if (width < 700 && anchors.length > 1) {
+      const columns = 2
+      const rows = Math.ceil(anchors.length / columns)
+      anchors.forEach((anchor, index) => {
+        const column = index % columns
+        const row = Math.floor(index / columns)
+        anchorHomes.set(anchor.id, {
+          x: width * (0.27 + column * 0.46),
+          y: rows === 1 ? centerY : height * (0.25 + (row / (rows - 1)) * 0.5),
+        })
+      })
+    } else if (anchors.length <= 4) {
+      anchors.forEach((anchor, index) => {
+        const x = anchors.length === 1 ? centerX : width * (0.16 + (index / (anchors.length - 1)) * 0.68)
+        anchorHomes.set(anchor.id, { x, y: centerY })
+      })
+    } else {
+      const columns = Math.ceil(Math.sqrt(anchors.length))
+      const rows = Math.ceil(anchors.length / columns)
+      anchors.forEach((anchor, index) => {
+        const column = index % columns
+        const row = Math.floor(index / columns)
+        anchorHomes.set(anchor.id, {
+          x: width * (0.18 + (column / Math.max(1, columns - 1)) * 0.64),
+          y: height * (0.22 + (row / Math.max(1, rows - 1)) * 0.56),
+        })
+      })
+    }
 
     const nodes: SimNode[] = data.nodes.map((node, index) => {
       const previous = positionsRef.current.get(node.id)
-      if (previous) return { ...node, x: previous.x, y: previous.y }
-      if (node.kind !== 'connection') {
-        const anchorIndex = anchors.findIndex((anchor) => anchor.id === node.id)
-        const angle = anchors.length <= 1
-          ? 0
-          : anchors.length === 2
-            ? (anchorIndex === 0 ? Math.PI : 0)
-            : -Math.PI / 2 + (anchorIndex / Math.max(1, anchors.length)) * Math.PI * 2
+      const home = anchorHomes.get(node.id)
+      if (previous) {
         return {
           ...node,
-          x: centerX + Math.cos(angle) * anchorRadius,
-          y: centerY + Math.sin(angle) * anchorRadius,
+          x: previous.x,
+          y: previous.y,
+          ...(home ? { homeX: home.x, homeY: home.y } : {}),
         }
       }
+      if (node.kind !== 'connection' && home) {
+        return { ...node, x: home.x, y: home.y, homeX: home.x, homeY: home.y }
+      }
       const seed = hashAngle(node.id)
-      const baseX = centerX
-      const baseY = centerY
       return {
         ...node,
-        x: baseX + Math.cos(seed.angle) * seed.distance + (index % 5),
-        y: baseY + Math.sin(seed.angle) * seed.distance + (index % 3),
+        x: centerX + Math.cos(seed.angle) * seed.distance + (index % 5),
+        y: centerY + Math.sin(seed.angle) * seed.distance + (index % 3),
       }
     })
 
@@ -297,6 +333,7 @@ export function GraphPage({
       .force('y', forceY(centerY).strength(0.012))
       .force('collide', forceCollide<SimNode>((node) => nodeRadius(node) + 8).iterations(2))
       .force('cluster', createClusterForce(0.045))
+      .force('home', createHomeForce(0.11))
       .alpha(0.9)
       .alphaDecay(0.025)
       .velocityDecay(0.38)
@@ -719,7 +756,7 @@ export function GraphPage({
           drawStar(context, badgeX, badgeY, 3.5, 1.6, '#ffffff')
         }
 
-        const showLabel = isAnchor || hovered || selected || queryMatch || node.degree >= 4
+        const showLabel = isAnchor || hovered || selected || queryMatch
         if (showLabel) {
           context.font = `${isAnchor ? '600 11px' : '500 10px'} 'DM Sans Variable', system-ui, sans-serif`
           const text = `@${node.id}`

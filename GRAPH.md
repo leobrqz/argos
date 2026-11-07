@@ -4,7 +4,7 @@
 - Perfis monitorados = perfis verificados explicitamente **ou** favoritados com estrela.
 - Perfis podem ser arquivados sem apagar o histórico; arquivados saem do grafo, das relações e das listas ativas, e podem ser desarquivados numa página própria.
 - Cada card de perfil na página Perfis deve ter um botão **Nova verificação** que abre o modal já com aquele perfil.
-- O grafo tem um toggle global **Apenas relações** e filtros por nó para segue, seguidores e mútuos; o global sobrescreve, e desligá-lo restaura as escolhas por nó.
+- O grafo tem um toggle global **Apenas relações**, com tipos **Segue/Seguidores/Mútuos**, e a opção **Caminhos entre perfis**, que mantém pontes entre dois ou mais perfis acompanhados e remove conexões isoladas. Há também filtros por nó para segue, seguidores e mútuos; o global sobrescreve, e desligá-lo restaura as escolhas por nó.
 - Favoritos podem ser marcados na visualização das listas e aparecem numa seção **Favoritos** na página Perfis.
 - Cada card de perfil na página Perfis deve ter um botão **Nova verificação** que abre o modal já com aquele perfil.
 - O grafo mostra os perfis monitorados, quem eles seguem e quem os segue, com setas e cores indicando a direção.

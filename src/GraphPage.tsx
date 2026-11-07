@@ -12,6 +12,7 @@ import {
 import type { Force, Simulation, SimulationLinkDatum, SimulationNodeDatum } from 'd3-force'
 import {
   ArrowUpRight,
+  ChevronDown,
   Filter,
   Maximize2,
   Minus,
@@ -33,8 +34,16 @@ type SimLink = SimulationLinkDatum<SimNode> & {
 type Transform = { x: number; y: number; k: number }
 type Size = { width: number; height: number }
 type NodeVisibility = { following: boolean; followers: boolean; mutual: boolean }
+type GlobalFilters = NodeVisibility & { enabled: boolean; connectProfiles: boolean }
 
 const ALL_VISIBLE: NodeVisibility = { following: true, followers: true, mutual: true }
+const DEFAULT_GLOBAL_FILTERS: GlobalFilters = {
+  enabled: false,
+  following: false,
+  followers: false,
+  mutual: true,
+  connectProfiles: false,
+}
 
 const FOLLOWING = '#2f6a4a'
 const FOLLOWER = '#b04f3c'
@@ -157,7 +166,8 @@ export function GraphPage({
   const [selectedId, setSelectedId] = useState('')
   const [query, setQuery] = useState('')
   const [size, setSize] = useState<Size>({ width: 0, height: 0 })
-  const [relationsOnly, setRelationsOnly] = useState(false)
+  const [globalFilters, setGlobalFilters] = useState<GlobalFilters>(DEFAULT_GLOBAL_FILTERS)
+  const [filterOpen, setFilterOpen] = useState(false)
   const [nodeFilters, setNodeFilters] = useState<Record<string, NodeVisibility>>({})
 
   const wrapperRef = useRef<HTMLDivElement>(null)
@@ -185,8 +195,34 @@ export function GraphPage({
   const visibleGraph = useMemo(() => {
     if (!data) return null
     const anchorIds = new Set(data.nodes.filter((node) => node.kind !== 'connection').map((node) => node.id))
+    const anchorNeighbors = new Map<string, Set<string>>()
+    for (const edge of data.edges) {
+      const sourceAnchor = anchorIds.has(edge.source)
+      const targetAnchor = anchorIds.has(edge.target)
+      if (sourceAnchor && !targetAnchor) {
+        const neighbors = anchorNeighbors.get(edge.target) ?? new Set<string>()
+        neighbors.add(edge.source)
+        anchorNeighbors.set(edge.target, neighbors)
+      } else if (!sourceAnchor && targetAnchor) {
+        const neighbors = anchorNeighbors.get(edge.source) ?? new Set<string>()
+        neighbors.add(edge.target)
+        anchorNeighbors.set(edge.source, neighbors)
+      }
+    }
+    const bridgeIds = new Set([...anchorNeighbors.entries()].filter(([, neighbors]) => neighbors.size >= 2).map(([id]) => id))
     const edges = data.edges.filter((edge) => {
-      if (relationsOnly) return edge.mutual || (anchorIds.has(edge.source) && anchorIds.has(edge.target))
+      if (globalFilters.enabled) {
+        const sourceAnchor = anchorIds.has(edge.source)
+        const targetAnchor = anchorIds.has(edge.target)
+        const sourceBridge = bridgeIds.has(edge.source)
+        const targetBridge = bridgeIds.has(edge.target)
+        const connectsProfiles = (sourceAnchor && (targetAnchor || targetBridge)) || (targetAnchor && sourceBridge)
+        if (globalFilters.connectProfiles && !connectsProfiles) return false
+        if (edge.mutual) return globalFilters.mutual
+        const outgoing = sourceAnchor && globalFilters.following
+        const incoming = targetAnchor && globalFilters.followers
+        return Boolean(outgoing || incoming)
+      }
       const sourceFilter = nodeFilters[edge.source] ?? ALL_VISIBLE
       const targetFilter = nodeFilters[edge.target] ?? ALL_VISIBLE
       if (edge.mutual) return sourceFilter.mutual && targetFilter.mutual
@@ -206,7 +242,7 @@ export function GraphPage({
         edges: edges.length,
       },
     }
-  }, [data, nodeFilters, relationsOnly])
+  }, [data, globalFilters, nodeFilters])
   const selectedNode = visibleGraph?.nodes.find((node) => node.id === selectedId)
   const selectedFilter = selectedNode ? nodeFilters[selectedNode.id] ?? ALL_VISIBLE : ALL_VISIBLE
 
@@ -426,11 +462,15 @@ export function GraphPage({
   }
 
   function toggleNodeFilter(kind: keyof NodeVisibility) {
-    if (!selectedNode || relationsOnly) return
+    if (!selectedNode || globalFilters.enabled) return
     setNodeFilters((current) => {
       const filter = current[selectedNode.id] ?? ALL_VISIBLE
       return { ...current, [selectedNode.id]: { ...filter, [kind]: !filter[kind] } }
     })
+  }
+
+  function updateGlobalOption(patch: Partial<GlobalFilters>) {
+    setGlobalFilters((current) => ({ ...current, ...patch, enabled: true }))
   }
 
   function screenPoint(event: ReactPointerEvent<HTMLCanvasElement>): { x: number; y: number } {
@@ -787,6 +827,17 @@ export function GraphPage({
     draw()
   }, [hoverRef, query, selectedId, size])
 
+  useEffect(() => {
+    if (!filterOpen) return
+    const close = (event: PointerEvent) => {
+      const target = event.target
+      if (target instanceof Element && target.closest('.graph-filter-control')) return
+      setFilterOpen(false)
+    }
+    document.addEventListener('pointerdown', close)
+    return () => document.removeEventListener('pointerdown', close)
+  }, [filterOpen])
+
   const relationshipCounts = useMemo(() => {
     if (!visibleGraph || !selectedNode) return { following: 0, followers: 0, mutual: 0 }
     let followingCount = 0
@@ -824,12 +875,30 @@ export function GraphPage({
         <header className="graph-head">
           <div>
             <h2>Mapa de relações</h2>
-            <p>{visibleGraph ? `${plural(visibleGraph.stats.tracked, 'monitorado', 'monitorados')} · ${plural(visibleGraph.stats.favorites, 'favorito', 'favoritos')} · ${plural(visibleGraph.stats.connections, 'conexão', 'conexões')} · ${plural(visibleGraph.stats.edges, 'relação', 'relações')}${relationsOnly ? ' · apenas relações' : ''}` : 'Montando o mapa…'}</p>
+            <p>{visibleGraph ? `${plural(visibleGraph.stats.tracked, 'monitorado', 'monitorados')} · ${plural(visibleGraph.stats.favorites, 'favorito', 'favoritos')} · ${plural(visibleGraph.stats.connections, 'conexão', 'conexões')} · ${plural(visibleGraph.stats.edges, 'relação', 'relações')}${globalFilters.enabled ? ' · apenas relações' : ''}` : 'Montando o mapa…'}</p>
           </div>
           <div className="graph-actions">
-            <button className={`graph-relations-toggle ${relationsOnly ? 'is-active' : ''}`} onClick={() => setRelationsOnly((value) => !value)} aria-pressed={relationsOnly} title="Mostrar apenas relações mútuas ou entre perfis monitorados">
-              <Filter size={14} /> Apenas relações
-            </button>
+            <div className={`graph-filter-control ${globalFilters.enabled ? 'is-active' : ''}`}>
+              <button className={`graph-relations-toggle ${globalFilters.enabled ? 'is-active' : ''}`} onClick={() => setGlobalFilters((value) => ({ ...value, enabled: !value.enabled }))} aria-pressed={globalFilters.enabled} title="Mostrar apenas relações mútuas ou entre perfis monitorados">
+                <Filter size={14} /> Apenas relações
+              </button>
+              <button className={`graph-filter-chevron ${globalFilters.enabled ? 'is-active' : ''}`} onClick={() => setFilterOpen((value) => !value)} aria-expanded={filterOpen} aria-label="Opções do filtro global" title="Opções do filtro">
+                <ChevronDown size={14} />
+              </button>
+              {filterOpen && (
+                <div className="graph-filter-popover">
+                  <div className="graph-filter-popover__title">Filtro global</div>
+                  <p className="graph-filter-popover__hint">{globalFilters.enabled ? 'Escolha o que aparece no grafo. Isso sobrescreve os filtros por nó.' : 'Marque uma opção para ativar o filtro global.'}</p>
+                  <label className="graph-filter-option"><input type="checkbox" checked={globalFilters.following} onChange={() => updateGlobalOption({ following: !globalFilters.following })} /> Quem os perfis acompanhados seguem</label>
+                  <label className="graph-filter-option"><input type="checkbox" checked={globalFilters.followers} onChange={() => updateGlobalOption({ followers: !globalFilters.followers })} /> Quem segue os perfis acompanhados</label>
+                  <label className="graph-filter-option"><input type="checkbox" checked={globalFilters.mutual} onChange={() => updateGlobalOption({ mutual: !globalFilters.mutual })} /> Relações mútuas</label>
+                  <div className="graph-filter-divider" />
+                  <label className="graph-filter-option"><input type="checkbox" checked={globalFilters.connectProfiles} onChange={() => updateGlobalOption({ connectProfiles: !globalFilters.connectProfiles })} /> Caminhos entre perfis</label>
+                  <p className="graph-filter-popover__subhint">Mantém pessoas que fazem ponte entre dois ou mais perfis acompanhados.</p>
+                  <button className="text-button" onClick={() => updateGlobalOption(DEFAULT_GLOBAL_FILTERS)}>Restaurar filtro</button>
+                </div>
+              )}
+            </div>
             <label className="graph-search">
               <Search size={14} />
               <input
@@ -906,11 +975,11 @@ export function GraphPage({
               <div className="graph-panel__filters">
                 <span className="graph-panel__filters-title">Mostrar neste nó</span>
                 <div className="graph-node-filters">
-                  <button className={`graph-node-filter ${selectedFilter.following ? 'is-active' : ''}`} onClick={() => toggleNodeFilter('following')} disabled={relationsOnly} aria-pressed={selectedFilter.following}>Segue</button>
-                  <button className={`graph-node-filter ${selectedFilter.followers ? 'is-active' : ''}`} onClick={() => toggleNodeFilter('followers')} disabled={relationsOnly} aria-pressed={selectedFilter.followers}>Seguidores</button>
-                  <button className={`graph-node-filter ${selectedFilter.mutual ? 'is-active' : ''}`} onClick={() => toggleNodeFilter('mutual')} disabled={relationsOnly} aria-pressed={selectedFilter.mutual}>Mútuos</button>
+                  <button className={`graph-node-filter ${selectedFilter.following ? 'is-active' : ''}`} onClick={() => toggleNodeFilter('following')} disabled={globalFilters.enabled} aria-pressed={selectedFilter.following}>Segue</button>
+                  <button className={`graph-node-filter ${selectedFilter.followers ? 'is-active' : ''}`} onClick={() => toggleNodeFilter('followers')} disabled={globalFilters.enabled} aria-pressed={selectedFilter.followers}>Seguidores</button>
+                  <button className={`graph-node-filter ${selectedFilter.mutual ? 'is-active' : ''}`} onClick={() => toggleNodeFilter('mutual')} disabled={globalFilters.enabled} aria-pressed={selectedFilter.mutual}>Mútuos</button>
                 </div>
-                {relationsOnly && <p className="graph-panel__filter-note">O filtro global “Apenas relações” está ativo.</p>}
+                {globalFilters.enabled && <p className="graph-panel__filter-note">O filtro global “Apenas relações” está ativo.</p>}
               </div>
               <div className="graph-panel__actions">
                 <button className="button button--accent button--small" onClick={() => onScanProfile(selectedNode.id)}><ScanLine size={14} /> Verificar</button>

@@ -53,7 +53,7 @@ O Argos não publica nada, não envia mensagens e não executa ações no perfil
 
 A página **Grafo** desenha um canvas force-directed com os perfis monitorados, os favoritos e as conexões de seguidores/seguindo. Verde indica “segue”, terracota indica “é seguido” e dourado indica relação mútua. Arraste os nós, use o scroll para dar zoom, clique em um nó para abrir os detalhes e use a busca para localizar um perfil.
 
-O botão **Apenas relações** esconde conexões de ida e volta que não formam relação entre perfis monitorados. Ao selecionar um nó, você também pode escolher individualmente se ele mostra **Segue**, **Seguidores** e **Mútuos**; o filtro global tem prioridade e restaura essas escolhas quando é desligado.
+O botão **Apenas relações** abre um filtro global com os tipos **Segue**, **Seguidores** e **Mútuos**. A opção **Caminhos entre perfis** mantém as pessoas que fazem ponte entre dois ou mais perfis acompanhados e remove as conexões isoladas que não levam a nenhum outro perfil. Ao selecionar um nó, você também pode escolher individualmente se ele mostra **Segue**, **Seguidores** e **Mútuos**; o filtro global tem prioridade e restaura essas escolhas quando é desligado.
 
 Favoritos podem ser marcados com a estrela na visualização das listas. Eles aparecem na seção **Favoritos** de Perfis e viram nós do grafo mesmo antes de terem uma verificação própria.
 

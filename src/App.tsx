@@ -1392,7 +1392,7 @@ export default function App() {
           {accounts.length > 0 && <button className="button button--accent topbar-action" onClick={beginScan}><Plus size={15} /> Nova verificação</button>}
         </header>
         {!ready ? <div className="loading-page"><span className="spinner spinner--large" /><p>Abrindo o arquivo local…</p></div> : (
-          <div className="page-content">
+          <div className={view === 'graph' ? 'page-content page-content--graph' : 'page-content'}>
             {notice && <div className={`notice notice--${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>{noticeIcon}<span>{notice.message}</span><button aria-label="Dispensar aviso" onClick={() => setNotice(null)}><X size={14} /></button></div>}
             {view === 'overview' && <Overview latest={latest} previous={previous} latestLists={latest ? listsByKey[latest.snapshotKey] : undefined} previousLists={previous ? listsByKey[previous.snapshotKey] : undefined} onGoToHistory={goToHistory} onScan={beginScan} connection={connection} onOpenConnection={openConnection} />}
             {view === 'profiles' && <ProfilesPage accounts={accounts} snapshots={snapshots} favorites={favorites} onOpenProfile={setAccount} onToggleFavorite={toggleFavorite} onScan={beginScan} onScanProfile={beginScanFor} connection={connection} onOpenConnection={openConnection} />}

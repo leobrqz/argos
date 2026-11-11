@@ -1043,7 +1043,7 @@ export function GraphPage({
         const rank = (node: SimNode) => node.kind === 'connection' ? 0 : node.kind === 'favorite' ? 1 : 2
         return rank(a) - rank(b)
       })
-      const labelScale = Math.min(1.8, Math.max(0.8, nodeScale)) * Math.max(0.78, zoomNodeScale)
+      const labelScale = Math.min(1.8, Math.max(0.8, nodeScale))
       for (const node of ordered) {
         const screen = screenById.get(node.id)
         if (!screen) continue
@@ -1122,7 +1122,7 @@ export function GraphPage({
           drawStar(context, badgeX, badgeY, 3.5 * labelScale * badgeScale, 1.6 * labelScale * badgeScale, '#ffffff')
         }
 
-        const showLabel = (isAnchor && transform.k >= 0.12) || hovered || selected || queryMatch
+        const showLabel = isAnchor || hovered || selected || queryMatch
         if (showLabel) {
           context.font = `${isAnchor ? '600' : '500'} ${(isAnchor ? 11 : 10) * labelScale}px 'DM Sans Variable', system-ui, sans-serif`
           const text = `@${node.id}`

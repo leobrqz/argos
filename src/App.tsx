@@ -1507,14 +1507,16 @@ export default function App() {
           <button className="nav-link nav-link--subtle" onClick={() => setHelpOpen(true)}><CircleHelp size={16} /><span>Ajuda</span></button>
         </div>
       </aside>
-      <main className="main-area">
-        <header className="topbar">
-          <div className="topbar-title">
-            <h1>{pageTitle}</h1>
-            {topbarContext && <span>{topbarContext}</span>}
-          </div>
-          {accounts.length > 0 && <button className="button button--accent topbar-action" onClick={beginScan}><Plus size={15} /> Nova verificação</button>}
-        </header>
+      <main className={view === 'graph' ? 'main-area main-area--graph' : 'main-area'}>
+        {view !== 'graph' && (
+          <header className="topbar">
+            <div className="topbar-title">
+              <h1>{pageTitle}</h1>
+              {topbarContext && <span>{topbarContext}</span>}
+            </div>
+            {accounts.length > 0 && <button className="button button--accent topbar-action" onClick={beginScan}><Plus size={15} /> Nova verificação</button>}
+          </header>
+        )}
         {!ready ? <div className="loading-page"><span className="spinner spinner--large" /><p>Abrindo o arquivo local…</p></div> : (
           <div className={view === 'graph' ? 'page-content page-content--graph' : 'page-content'}>
             {notice && <div className={`notice notice--${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>{noticeIcon}<span>{notice.message}</span><button aria-label="Dispensar aviso" onClick={() => setNotice(null)}><X size={14} /></button></div>}

@@ -1056,7 +1056,8 @@ a { color: inherit; }
 .graph-page { display: flex; flex-direction: column; }
 .graph-card {
   display: flex;
-  height: calc(100vh - 64px);
+  height: 100vh;
+  height: 100dvh;
   min-height: 460px;
   flex-direction: column;
   overflow: hidden;
@@ -1136,7 +1137,8 @@ a { color: inherit; }
   position: absolute;
   z-index: 8;
   top: 38px;
-  right: 0;
+  right: auto;
+  left: 0;
   display: flex;
   width: min(292px, calc(100vw - 36px));
   flex-direction: column;
@@ -1798,7 +1800,7 @@ a { color: inherit; }
   .archive-row__main { grid-column: 2; grid-row: 1; }
   .archive-row__counts { grid-column: 2; grid-row: 2; gap: 12px; font-size: 11px; }
   .archive-row__open { grid-column: 3; grid-row: 1 / span 2; align-self: center; }
-  .graph-card { height: calc(100vh - 140px); min-height: 480px; }
+  .graph-card { height: calc(100vh - 84px); height: calc(100dvh - 84px); min-height: 480px; }
   .graph-head { align-items: stretch; flex-direction: column; gap: 10px; }
   .graph-actions { width: 100%; }
   .graph-search { flex: 1; }

@@ -452,6 +452,41 @@ export function GraphPage({
     return rows
   }, [activeClosenessScope, visibleGraph])
 
+  const anchorProximity = useMemo(() => {
+    const values = new Map<string, number>()
+    if (!visibleGraph) return values
+    const sums = new Map<string, { sum: number; count: number; mutual: number }>()
+    for (const node of visibleGraph.nodes) {
+      if (node.kind !== 'connection' || !node.closeness) continue
+      for (const relation of node.closeness.anchors) {
+        const entry = sums.get(relation.id) ?? { sum: 0, count: 0, mutual: 0 }
+        entry.sum += relation.score
+        entry.count += 1
+        if (relation.mutual) entry.mutual += 1
+        sums.set(relation.id, entry)
+      }
+    }
+    let maxConnections = 1
+    let maxMutual = 1
+    for (const entry of sums.values()) {
+      maxConnections = Math.max(maxConnections, entry.count)
+      maxMutual = Math.max(maxMutual, entry.mutual)
+    }
+    for (const node of visibleGraph.nodes) {
+      if (node.kind === 'connection') continue
+      const entry = sums.get(node.id)
+      if (!entry) {
+        values.set(node.id, 0)
+        continue
+      }
+      const average = entry.sum / entry.count
+      const score = Math.round(0.45 * average + 0.35 * (entry.mutual / maxMutual) * 100 + 0.2 * (entry.count / maxConnections) * 100)
+      values.set(node.id, Math.min(100, score))
+    }
+    if (activeClosenessScope !== 'all' && sums.has(activeClosenessScope)) values.set(activeClosenessScope, 100)
+    return values
+  }, [activeClosenessScope, visibleGraph])
+
   useEffect(() => {
     let cancelled = false
     setLoading(true)
@@ -1259,16 +1294,18 @@ export function GraphPage({
         const radius = screen.radius * (selected ? 1.12 : 1)
         const isAnchor = node.kind !== 'connection'
         const closenessScore = closenessScoreFor(node)
+        const proximityScore = isAnchor ? (anchorProximity.get(node.id) ?? 0) : closenessScore
         const closenessAlpha = closenessMode && !isAnchor ? (selected || hovered ? 1 : 0.62 + (closenessScore / 100) * 0.38) : 1
         context.globalAlpha = (dimmed ? .16 : 1) * closenessAlpha
 
+        if (closenessMode && proximityScore > 10) {
+          const haloRadius = radius + 4 + (proximityScore / 100) * (isAnchor ? 18 : 14)
+          context.beginPath()
+          context.arc(x, y, haloRadius, 0, Math.PI * 2)
+          context.fillStyle = `rgba(181, 138, 76, ${0.05 + (proximityScore / 100) * (isAnchor ? 0.24 : 0.3)})`
+          context.fill()
+        }
         if (!isAnchor) {
-          if (closenessScore > 10) {
-            context.beginPath()
-            context.arc(x, y, radius + 3 + (closenessScore / 100) * 7, 0, Math.PI * 2)
-            context.fillStyle = `rgba(181, 138, 76, ${0.05 + (closenessScore / 100) * 0.26})`
-            context.fill()
-          }
           context.beginPath()
           context.arc(x, y, radius + 2.4, 0, Math.PI * 2)
           context.fillStyle = SURFACE
@@ -1305,12 +1342,20 @@ export function GraphPage({
                   : '#b4b8c0'
             : '#ffffff'
         context.stroke()
-        if (!isAnchor && closenessMode && closenessScore >= 50) {
+        if (closenessMode && proximityScore >= 40) {
+          const ringRadius = radius + 3 + (proximityScore / 100) * (isAnchor ? 12 : 10)
           context.beginPath()
-          context.arc(x, y, radius + 2.2, 0, Math.PI * 2)
-          context.strokeStyle = `rgba(181, 138, 76, ${0.2 + (closenessScore / 100) * 0.55})`
-          context.lineWidth = 1 + (closenessScore / 100) * 0.8
+          context.arc(x, y, ringRadius, 0, Math.PI * 2)
+          context.strokeStyle = `rgba(181, 138, 76, ${0.18 + (proximityScore / 100) * (isAnchor ? 0.6 : 0.65)})`
+          context.lineWidth = 1.2 + (proximityScore / 100) * (isAnchor ? 2.4 : 2.2)
           context.stroke()
+          if (proximityScore >= 78) {
+            context.beginPath()
+            context.arc(x, y, ringRadius + 3, 0, Math.PI * 2)
+            context.strokeStyle = `rgba(181, 138, 76, ${0.12 + (proximityScore / 100) * 0.35})`
+            context.lineWidth = 1
+            context.stroke()
+          }
         }
         if (selected) {
           context.beginPath()
@@ -1366,7 +1411,7 @@ export function GraphPage({
     }
     drawRef.current = draw
     draw()
-  }, [activeClosenessScope, closenessMode, freeMode, hoverRef, nodeScale, query, selectedId, size])
+  }, [activeClosenessScope, anchorProximity, closenessMode, freeMode, hoverRef, nodeScale, query, selectedId, size])
 
   useEffect(() => {
     if (!filterOpen) return
@@ -1597,7 +1642,7 @@ export function GraphPage({
                 </select>
               </div>
               <div className="closeness-panel__scale"><span>distante</span><i /><span>íntimo</span></div>
-              <p className="closeness-panel__hint">Tamanho e cor indicam proximidade; o contorno mantém o tipo de relação.</p>
+              <p className="closeness-panel__hint">Tamanho/cor = proximidade. Anel dos acompanhados = centralidade na rede. Contorno = tipo de relação.</p>
               {closenessRanking.length === 0 ? (
                 <p className="closeness-panel__empty">Nenhuma conexão com proximidade neste recorte.</p>
               ) : (

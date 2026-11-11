@@ -276,6 +276,7 @@ export function GraphPage({
   const positionsRef = useRef(new Map<string, { x: number; y: number }>())
   const freePositionsRef = useRef<Record<string, SavedPosition>>(initialFreePositions)
   const nodeScaleRef = useRef(nodeScale)
+  const renderScreenRef = useRef(new Map<string, { x: number; y: number; radius: number }>())
   const fittedRef = useRef(false)
   const drawRef = useRef<() => void>(() => {})
   const dragRef = useRef<{
@@ -694,10 +695,12 @@ export function GraphPage({
     const transform = transformRef.current
     const candidates = [...nodesRef.current].reverse()
     for (const node of candidates) {
-      const x = (node.x ?? 0) * transform.k + transform.x
-      const y = (node.y ?? 0) * transform.k + transform.y
+      const rendered = renderScreenRef.current.get(node.id)
       const zoomScale = node.kind === 'connection' ? Math.min(1, transform.k) : Math.max(0.85, Math.min(1, transform.k))
-      if (Math.hypot(screenX - x, screenY - y) <= nodeRadius(node) * nodeScaleRef.current * zoomScale + 7) return node
+      const x = rendered ? rendered.x : (node.x ?? 0) * transform.k + transform.x
+      const y = rendered ? rendered.y : (node.y ?? 0) * transform.k + transform.y
+      const radius = rendered ? rendered.radius : nodeRadius(node) * nodeScaleRef.current * zoomScale
+      if (Math.hypot(screenX - x, screenY - y) <= radius + 7) return node
     }
     return null
   }
@@ -710,8 +713,11 @@ export function GraphPage({
     let grabY = 0
     if (node) {
       const transform = transformRef.current
-      grabX = (node.x ?? 0) * transform.k + transform.x - point.x
-      grabY = (node.y ?? 0) * transform.k + transform.y - point.y
+      const rendered = renderScreenRef.current.get(node.id)
+      const nodeX = rendered ? rendered.x : (node.x ?? 0) * transform.k + transform.x
+      const nodeY = rendered ? rendered.y : (node.y ?? 0) * transform.k + transform.y
+      grabX = nodeX - point.x
+      grabY = nodeY - point.y
       if (!freeMode) {
         node.fx = node.x
         node.fy = node.y
@@ -896,26 +902,7 @@ export function GraphPage({
           radius: nodeRadius(node) * nodeScale * zoomScale,
         })
       }
-      if (freeMode || connectionZoom < 0.999) {
-        for (const node of nodes) {
-          if (node.kind !== 'connection') continue
-          const current = screenById.get(node.id)
-          if (!current) continue
-          let radius = current.radius
-          for (const other of nodes) {
-            if (other.id === node.id) continue
-            const otherScreen = screenById.get(other.id)
-            if (!otherScreen) continue
-            const dx = current.x - otherScreen.x
-            const dy = current.y - otherScreen.y
-            const distanceSq = dx * dx + dy * dy
-            if (distanceSq > 22500) continue
-            radius = Math.min(radius, Math.sqrt(distanceSq) - otherScreen.radius - 1.2)
-            if (radius <= 0.6) break
-          }
-          current.radius = Math.max(0.6, radius)
-        }
-      }
+
       const anchorsOnScreen = nodes.filter((node) => node.kind !== 'connection')
       const anchorRadii = new Map<string, number>()
       for (const node of anchorsOnScreen) {
@@ -938,6 +925,104 @@ export function GraphPage({
         const screen = screenById.get(id)
         if (screen) screen.radius = radius
       }
+
+      const connectionNodes = nodes.filter((node) => node.kind === 'connection')
+      const draggedId = dragRef.current?.node?.id
+      const groupableConnections = draggedId ? connectionNodes.filter((node) => node.id !== draggedId) : connectionNodes
+      if (groupableConnections.length > 1) {
+        const groupDistance = 8
+        const cells = new Map<string, number[]>()
+        for (let index = 0; index < groupableConnections.length; index += 1) {
+          const screen = screenById.get(groupableConnections[index].id)
+          if (!screen) continue
+          const key = `${Math.floor(screen.x / groupDistance)},${Math.floor(screen.y / groupDistance)}`
+          const bucket = cells.get(key)
+          if (bucket) bucket.push(index)
+          else cells.set(key, [index])
+        }
+        const visited = new Set<string>()
+        for (let seed = 0; seed < groupableConnections.length; seed += 1) {
+          const seedNode = groupableConnections[seed]
+          if (visited.has(seedNode.id)) continue
+          const queue: SimNode[] = [seedNode]
+          const group: SimNode[] = []
+          visited.add(seedNode.id)
+          while (queue.length) {
+            const current = queue.pop() as SimNode
+            const currentScreen = screenById.get(current.id)
+            if (!currentScreen) continue
+            group.push(current)
+            const cellX = Math.floor(currentScreen.x / groupDistance)
+            const cellY = Math.floor(currentScreen.y / groupDistance)
+            for (let offsetX = -1; offsetX <= 1; offsetX += 1) {
+              for (let offsetY = -1; offsetY <= 1; offsetY += 1) {
+                const bucket = cells.get(`${cellX + offsetX},${cellY + offsetY}`)
+                if (!bucket) continue
+                for (const otherIndex of bucket) {
+                  const other = groupableConnections[otherIndex]
+                  if (visited.has(other.id)) continue
+                  const otherScreen = screenById.get(other.id)
+                  if (!otherScreen) continue
+                  if (Math.hypot(currentScreen.x - otherScreen.x, currentScreen.y - otherScreen.y) > groupDistance) continue
+                  visited.add(other.id)
+                  queue.push(other)
+                }
+              }
+            }
+          }
+          if (group.length < 2) continue
+          let centerX = 0
+          let centerY = 0
+          let maxRadius = 1.6
+          for (const node of group) {
+            const screen = screenById.get(node.id)
+            if (!screen) continue
+            centerX += screen.x
+            centerY += screen.y
+            maxRadius = Math.max(maxRadius, Math.max(1.6, screen.radius))
+          }
+          centerX /= group.length
+          centerY /= group.length
+          group.sort((a, b) => {
+            const aScreen = screenById.get(a.id)
+            const bScreen = screenById.get(b.id)
+            if (!aScreen || !bScreen) return a.id.localeCompare(b.id)
+            const aAngle = Math.atan2(aScreen.y - centerY, aScreen.x - centerX)
+            const bAngle = Math.atan2(bScreen.y - centerY, bScreen.x - centerX)
+            return aAngle - bAngle || a.id.localeCompare(b.id)
+          })
+          const spacing = Math.max(4.6, maxRadius * 2 + 1.2)
+          const columns = Math.ceil(Math.sqrt(group.length))
+          const rows = Math.ceil(group.length / columns)
+          for (let index = 0; index < group.length; index += 1) {
+            const screen = screenById.get(group[index].id)
+            if (!screen) continue
+            const column = index % columns
+            const row = Math.floor(index / columns)
+            screen.x = centerX + (column - (columns - 1) / 2) * spacing
+            screen.y = centerY + (row - (rows - 1) / 2) * spacing
+          }
+        }
+      }
+
+      for (const node of connectionNodes) {
+        const current = screenById.get(node.id)
+        if (!current) continue
+        let radius = current.radius
+        for (const other of nodes) {
+          if (other.id === node.id) continue
+          const otherScreen = screenById.get(other.id)
+          if (!otherScreen) continue
+          const dx = current.x - otherScreen.x
+          const dy = current.y - otherScreen.y
+          const distanceSq = dx * dx + dy * dy
+          if (distanceSq > 22500) continue
+          radius = Math.min(radius, Math.sqrt(distanceSq) - otherScreen.radius - 1.2)
+          if (radius <= 0.6) break
+        }
+        current.radius = Math.max(0.6, radius)
+      }
+      renderScreenRef.current = screenById
 
       const groups = new Map<string, SimNode[]>()
       for (const node of nodes) {

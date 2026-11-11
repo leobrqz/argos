@@ -696,7 +696,8 @@ export function GraphPage({
     for (const node of candidates) {
       const x = (node.x ?? 0) * transform.k + transform.x
       const y = (node.y ?? 0) * transform.k + transform.y
-      if (Math.hypot(screenX - x, screenY - y) <= nodeRadius(node) * nodeScaleRef.current * Math.min(1, transform.k) + 7) return node
+      const zoomScale = node.kind === 'connection' ? Math.min(1, transform.k) : Math.max(0.85, Math.min(1, transform.k))
+      if (Math.hypot(screenX - x, screenY - y) <= nodeRadius(node) * nodeScaleRef.current * zoomScale + 7) return node
     }
     return null
   }
@@ -837,7 +838,9 @@ export function GraphPage({
       context.fillRect(0, 0, width, height)
 
       const transform = transformRef.current
-      const zoomNodeScale = Math.min(1, transform.k)
+      const connectionZoom = Math.min(1, transform.k)
+      const anchorZoom = Math.max(0.85, connectionZoom)
+      const zoomNodeScale = connectionZoom
       const nodes = nodesRef.current
       const links = linksRef.current
       const byId = new Map(nodes.map((node) => [node.id, node]))
@@ -884,6 +887,58 @@ export function GraphPage({
         for (let y = offsetY; y < height; y += grid) context.fillRect(x, y, 1, 1)
       }
 
+      const screenById = new Map<string, { x: number; y: number; radius: number }>()
+      for (const node of nodes) {
+        const zoomScale = node.kind === 'connection' ? connectionZoom : anchorZoom
+        screenById.set(node.id, {
+          x: (node.x ?? 0) * transform.k + transform.x,
+          y: (node.y ?? 0) * transform.k + transform.y,
+          radius: nodeRadius(node) * nodeScale * zoomScale,
+        })
+      }
+      if (freeMode || connectionZoom < 0.999) {
+        for (const node of nodes) {
+          if (node.kind !== 'connection') continue
+          const current = screenById.get(node.id)
+          if (!current) continue
+          let radius = current.radius
+          for (const other of nodes) {
+            if (other.id === node.id) continue
+            const otherScreen = screenById.get(other.id)
+            if (!otherScreen) continue
+            const dx = current.x - otherScreen.x
+            const dy = current.y - otherScreen.y
+            const distanceSq = dx * dx + dy * dy
+            if (distanceSq > 22500) continue
+            radius = Math.min(radius, Math.sqrt(distanceSq) - otherScreen.radius - 1.2)
+            if (radius <= 0.6) break
+          }
+          current.radius = Math.max(0.6, radius)
+        }
+      }
+      const anchorsOnScreen = nodes.filter((node) => node.kind !== 'connection')
+      const anchorRadii = new Map<string, number>()
+      for (const node of anchorsOnScreen) {
+        const current = screenById.get(node.id)
+        if (!current) continue
+        let radius = current.radius
+        for (const other of anchorsOnScreen) {
+          if (other.id === node.id) continue
+          const otherScreen = screenById.get(other.id)
+          if (!otherScreen) continue
+          const dx = current.x - otherScreen.x
+          const dy = current.y - otherScreen.y
+          const distanceSq = dx * dx + dy * dy
+          if (distanceSq > 22500) continue
+          radius = Math.min(radius, Math.sqrt(distanceSq) - otherScreen.radius - 1.2)
+        }
+        anchorRadii.set(node.id, Math.max(5.5, radius))
+      }
+      for (const [id, radius] of anchorRadii) {
+        const screen = screenById.get(id)
+        if (screen) screen.radius = radius
+      }
+
       const groups = new Map<string, SimNode[]>()
       for (const node of nodes) {
         const key = node.kind === 'connection' ? node.groupId : node.id
@@ -895,13 +950,15 @@ export function GraphPage({
         if (members.length < 2) continue
         const anchor = byId.get(anchorId)
         if (!anchor) continue
-        const anchorX = (anchor.x ?? 0) * transform.k + transform.x
-        const anchorY = (anchor.y ?? 0) * transform.k + transform.y
+        const anchorScreen = screenById.get(anchor.id)
+        if (!anchorScreen) continue
+        const anchorX = anchorScreen.x
+        const anchorY = anchorScreen.y
         let radius = 54
         for (const member of members) {
-          const x = (member.x ?? 0) * transform.k + transform.x
-          const y = (member.y ?? 0) * transform.k + transform.y
-          radius = Math.max(radius, Math.hypot(x - anchorX, y - anchorY) + 24 + nodeRadius(member) * nodeScale * zoomNodeScale)
+          const memberScreen = screenById.get(member.id)
+          if (!memberScreen) continue
+          radius = Math.max(radius, Math.hypot(memberScreen.x - anchorX, memberScreen.y - anchorY) + 24 + memberScreen.radius)
         }
         radius = Math.min(260 + Math.max(0, nodeScale - 1) * 80, radius)
         context.beginPath()
@@ -933,16 +990,19 @@ export function GraphPage({
           else if (!sourceMonitor && targetMonitor) color = FOLLOWER
           else if (sourceMonitor && targetMonitor) color = FOLLOWING
         }
-        const sourceX = (source.x ?? 0) * transform.k + transform.x
-        const sourceY = (source.y ?? 0) * transform.k + transform.y
-        const targetX = (target.x ?? 0) * transform.k + transform.x
-        const targetY = (target.y ?? 0) * transform.k + transform.y
+        const sourceScreen = screenById.get(source.id)
+        const targetScreen = screenById.get(target.id)
+        if (!sourceScreen || !targetScreen) continue
+        const sourceX = sourceScreen.x
+        const sourceY = sourceScreen.y
+        const targetX = targetScreen.x
+        const targetY = targetScreen.y
         const dx = targetX - sourceX
         const dy = targetY - sourceY
         const length = Math.hypot(dx, dy)
         if (length < 2) continue
-        const sourceRadius = nodeRadius(source) * nodeScale * zoomNodeScale * (focus === source.id ? 1.12 : 1)
-        const targetRadius = nodeRadius(target) * nodeScale * zoomNodeScale * (focus === target.id ? 1.12 : 1)
+        const sourceRadius = sourceScreen.radius * (focus === source.id ? 1.12 : 1)
+        const targetRadius = targetScreen.radius * (focus === target.id ? 1.12 : 1)
         const ux = dx / length
         const uy = dy / length
         const startX = sourceX + ux * (sourceRadius + 6)
@@ -985,15 +1045,17 @@ export function GraphPage({
       })
       const labelScale = Math.min(1.8, Math.max(0.8, nodeScale)) * Math.max(0.78, zoomNodeScale)
       for (const node of ordered) {
-        const x = (node.x ?? 0) * transform.k + transform.x
-        const y = (node.y ?? 0) * transform.k + transform.y
+        const screen = screenById.get(node.id)
+        if (!screen) continue
+        const x = screen.x
+        const y = screen.y
         if (x < -60 || x > width + 60 || y < -60 || y > height + 60) continue
         const queryMatch = normalizedQuery && node.id.includes(normalizedQuery)
         const dimmed = (normalizedQuery && !queryMatch) || (focus && !neighbors.has(node.id))
         context.globalAlpha = dimmed ? .16 : 1
         const selected = node.id === selectedId
         const hovered = node.id === hoverRef.current
-        const radius = nodeRadius(node) * nodeScale * zoomNodeScale * (selected ? 1.12 : 1)
+        const radius = screen.radius * (selected ? 1.12 : 1)
         const isAnchor = node.kind !== 'connection'
 
         if (!isAnchor) {

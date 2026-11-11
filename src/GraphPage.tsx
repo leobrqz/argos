@@ -929,8 +929,9 @@ export function GraphPage({
       const connectionNodes = nodes.filter((node) => node.kind === 'connection')
       const draggedId = dragRef.current?.node?.id
       const groupableConnections = draggedId ? connectionNodes.filter((node) => node.id !== draggedId) : connectionNodes
+      const minConnectionRadius = Math.max(0.5, 1.15 * nodeScale)
       if (groupableConnections.length > 1) {
-        const groupDistance = 8
+        const groupDistance = 10
         const cells = new Map<string, number[]>()
         for (let index = 0; index < groupableConnections.length; index += 1) {
           const screen = screenById.get(groupableConnections[index].id)
@@ -979,11 +980,16 @@ export function GraphPage({
             if (!screen) continue
             centerX += screen.x
             centerY += screen.y
-            maxRadius = Math.max(maxRadius, Math.max(1.6, screen.radius))
+            maxRadius = Math.max(maxRadius, Math.max(1.6, screen.radius), minConnectionRadius)
           }
           centerX /= group.length
           centerY /= group.length
           group.sort((a, b) => {
+            const aTone = toneById.get(a.id)
+            const bTone = toneById.get(b.id)
+            const aRank = aTone ? toneRank[aTone] : 3
+            const bRank = bTone ? toneRank[bTone] : 3
+            if (aRank !== bRank) return aRank - bRank
             const aScreen = screenById.get(a.id)
             const bScreen = screenById.get(b.id)
             if (!aScreen || !bScreen) return a.id.localeCompare(b.id)
@@ -991,7 +997,7 @@ export function GraphPage({
             const bAngle = Math.atan2(bScreen.y - centerY, bScreen.x - centerX)
             return aAngle - bAngle || a.id.localeCompare(b.id)
           })
-          const spacing = Math.max(4.6, maxRadius * 2 + 1.2)
+          const spacing = Math.max(7, maxRadius * 2 + 2)
           const columns = Math.ceil(Math.sqrt(group.length))
           const rows = Math.ceil(group.length / columns)
           for (let index = 0; index < group.length; index += 1) {
@@ -1008,6 +1014,7 @@ export function GraphPage({
       for (const node of connectionNodes) {
         const current = screenById.get(node.id)
         if (!current) continue
+        const minDotRadius = minConnectionRadius
         let radius = current.radius
         for (const other of nodes) {
           if (other.id === node.id) continue
@@ -1018,9 +1025,9 @@ export function GraphPage({
           const distanceSq = dx * dx + dy * dy
           if (distanceSq > 22500) continue
           radius = Math.min(radius, Math.sqrt(distanceSq) - otherScreen.radius - 1.2)
-          if (radius <= 0.6) break
+          if (radius <= minDotRadius) break
         }
-        current.radius = Math.max(0.6, radius)
+        current.radius = Math.max(minDotRadius, radius)
       }
       renderScreenRef.current = screenById
 

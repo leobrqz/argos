@@ -630,7 +630,7 @@ export function GraphPage({
         .force('charge', forceManyBody<SimNode>()
           .strength((node) => (node.kind === 'connection' ? -10 : 0))
           .distanceMax(180))
-        .force('collide', forceCollide<SimNode>((node) => (nodeRadius(node) * nodeScaleRef.current + 5) / Math.max(0.35, transformRef.current.k)).iterations(1))
+        .force('collide', forceCollide<SimNode>((node) => nodeRadius(node) * nodeScaleRef.current + 5).iterations(1))
         .force('cluster', createClusterForce(0.02))
         .alphaDecay(0.055)
         .velocityDecay(0.5)
@@ -696,7 +696,7 @@ export function GraphPage({
     for (const node of candidates) {
       const x = (node.x ?? 0) * transform.k + transform.x
       const y = (node.y ?? 0) * transform.k + transform.y
-      if (Math.hypot(screenX - x, screenY - y) <= nodeRadius(node) * nodeScaleRef.current + 7) return node
+      if (Math.hypot(screenX - x, screenY - y) <= nodeRadius(node) * nodeScaleRef.current * Math.min(1, transform.k) + 7) return node
     }
     return null
   }
@@ -837,6 +837,7 @@ export function GraphPage({
       context.fillRect(0, 0, width, height)
 
       const transform = transformRef.current
+      const zoomNodeScale = Math.min(1, transform.k)
       const nodes = nodesRef.current
       const links = linksRef.current
       const byId = new Map(nodes.map((node) => [node.id, node]))
@@ -900,7 +901,7 @@ export function GraphPage({
         for (const member of members) {
           const x = (member.x ?? 0) * transform.k + transform.x
           const y = (member.y ?? 0) * transform.k + transform.y
-          radius = Math.max(radius, Math.hypot(x - anchorX, y - anchorY) + 24 + nodeRadius(member) * nodeScale)
+          radius = Math.max(radius, Math.hypot(x - anchorX, y - anchorY) + 24 + nodeRadius(member) * nodeScale * zoomNodeScale)
         }
         radius = Math.min(260 + Math.max(0, nodeScale - 1) * 80, radius)
         context.beginPath()
@@ -940,8 +941,8 @@ export function GraphPage({
         const dy = targetY - sourceY
         const length = Math.hypot(dx, dy)
         if (length < 2) continue
-        const sourceRadius = nodeRadius(source) * nodeScale * (focus === source.id ? 1.12 : 1)
-        const targetRadius = nodeRadius(target) * nodeScale * (focus === target.id ? 1.12 : 1)
+        const sourceRadius = nodeRadius(source) * nodeScale * zoomNodeScale * (focus === source.id ? 1.12 : 1)
+        const targetRadius = nodeRadius(target) * nodeScale * zoomNodeScale * (focus === target.id ? 1.12 : 1)
         const ux = dx / length
         const uy = dy / length
         const startX = sourceX + ux * (sourceRadius + 6)
@@ -982,7 +983,7 @@ export function GraphPage({
         const rank = (node: SimNode) => node.kind === 'connection' ? 0 : node.kind === 'favorite' ? 1 : 2
         return rank(a) - rank(b)
       })
-      const labelScale = Math.min(1.8, Math.max(0.8, nodeScale))
+      const labelScale = Math.min(1.8, Math.max(0.8, nodeScale)) * Math.max(0.78, zoomNodeScale)
       for (const node of ordered) {
         const x = (node.x ?? 0) * transform.k + transform.x
         const y = (node.y ?? 0) * transform.k + transform.y
@@ -992,7 +993,7 @@ export function GraphPage({
         context.globalAlpha = dimmed ? .16 : 1
         const selected = node.id === selectedId
         const hovered = node.id === hoverRef.current
-        const radius = nodeRadius(node) * nodeScale * (selected ? 1.12 : 1)
+        const radius = nodeRadius(node) * nodeScale * zoomNodeScale * (selected ? 1.12 : 1)
         const isAnchor = node.kind !== 'connection'
 
         if (!isAnchor) {
@@ -1048,17 +1049,18 @@ export function GraphPage({
         if (node.favorite) {
           const badgeX = x + radius * .72
           const badgeY = y - radius * .72
+          const badgeScale = Math.max(0.62, zoomNodeScale)
           context.beginPath()
-          context.arc(badgeX, badgeY, 6 * labelScale, 0, Math.PI * 2)
+          context.arc(badgeX, badgeY, 6 * labelScale * badgeScale, 0, Math.PI * 2)
           context.fillStyle = MUTUAL
           context.fill()
           context.strokeStyle = SURFACE
           context.lineWidth = 1.2
           context.stroke()
-          drawStar(context, badgeX, badgeY, 3.5 * labelScale, 1.6 * labelScale, '#ffffff')
+          drawStar(context, badgeX, badgeY, 3.5 * labelScale * badgeScale, 1.6 * labelScale * badgeScale, '#ffffff')
         }
 
-        const showLabel = isAnchor || hovered || selected || queryMatch
+        const showLabel = (isAnchor && transform.k >= 0.12) || hovered || selected || queryMatch
         if (showLabel) {
           context.font = `${isAnchor ? '600' : '500'} ${(isAnchor ? 11 : 10) * labelScale}px 'DM Sans Variable', system-ui, sans-serif`
           const text = `@${node.id}`

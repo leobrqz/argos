@@ -12,6 +12,7 @@
 - Os dados de seguidores/seguindo já ficam salvos localmente; o índice do grafo é derivado dessas listas e armazenado em cache por verificação para não reprocessar tudo a cada abertura.
 - Layout force-directed com agrupamento automático, halos de “panelinhass”, movimento natural, zoom muito amplo (0,5%–12.000%), arraste e foco em um perfil.
 - Slider de escala dos nós (15%–400%), persistido no navegador, para ajustar o tamanho das bolas e conexões em qualquer nível de zoom.
+- O tamanho dos nós acompanha o zoom: encolhe junto com o mapa ao afastar (evitando sobreposição) e volta ao normal ao aproximar. Rótulos, badges e halos acompanham a escala.
 - Modo **Arrasto livre** com física reativa: ao arrastar, as conexões reagem como no modo normal, mas os perfis acompanhados ficam travados e não se movem. Ao soltar, o nó fica onde foi largado, a reação assenta e congela. Arestas retas, ponto de pega preservado, e modo/posições/filtros persistidos no navegador e resistentes a trocar de página, recarregar ou Ctrl+Shift+R.
 - Conexões usam halo e as arestas têm contorno claro para manter a leitura em áreas densas.
 - Cores: verde = segue, vermelho = é seguido, dourado = relação mútua; estrela dourada = favorito.

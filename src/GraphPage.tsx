@@ -15,6 +15,8 @@ import {
   ChevronDown,
   CircleDot,
   Filter,
+  Flame,
+  GitBranch,
   Maximize2,
   Minus,
   Move,
@@ -23,9 +25,10 @@ import {
   ScanLine,
   Search,
   Star,
+  StickyNote,
   X,
 } from 'lucide-react'
-import { loadGraph, type GraphData, type GraphNode, type ProfileAccount } from './db'
+import { loadDossier, loadGraph, saveDossierNotes, type ClosenessTier, type Dossier, type DossierEvent, type GraphData, type GraphNode, type ProfileAccount } from './db'
 
 type SimNode = GraphNode & SimulationNodeDatum
 type SimLink = SimulationLinkDatum<SimNode> & {
@@ -58,6 +61,8 @@ const GRID = '#eceef0'
 const FREE_MODE_KEY = 'argos.graph.freeMode'
 const FREE_POSITIONS_KEY = 'argos.graph.positions.v1'
 const NODE_SCALE_KEY = 'argos.graph.nodeScale.v1'
+const CLOSENESS_MODE_KEY = 'argos.graph.closeness.v1'
+const CLOSENESS_SCOPE_KEY = 'argos.graph.closenessScope.v1'
 const MIN_ZOOM = 0.005
 const MAX_ZOOM = 120
 const MIN_NODE_SCALE = 0.15
@@ -83,6 +88,75 @@ function readNodeScale(): number {
     }
   } catch { /* default */ }
   return 1
+}
+
+function readClosenessMode(): boolean {
+  try {
+    return localStorage.getItem(CLOSENESS_MODE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function readClosenessScope(): string {
+  try {
+    return localStorage.getItem(CLOSENESS_SCOPE_KEY) ?? 'all'
+  } catch {
+    return 'all'
+  }
+}
+
+function scoreTier(score: number): ClosenessTier {
+  return score >= 80 ? 'intimo' : score >= 60 ? 'proximo' : score >= 40 ? 'conhecido' : score >= 20 ? 'distante' : 'passageiro'
+}
+
+const TIER_LABELS: Record<ClosenessTier, string> = {
+  intimo: 'Círculo íntimo',
+  proximo: 'Próximo',
+  conhecido: 'Conhecido',
+  distante: 'Distante',
+  passageiro: 'Passageiro',
+}
+
+const CLOSENESS_COMPONENTS = [
+  ['mutuality', 'Mutuidade'],
+  ['reach', 'Alcance'],
+  ['bridges', 'Pontes'],
+  ['longevity', 'Longevidade'],
+  ['recency', 'Presença'],
+] as const
+
+function relationshipLabel(relation: { mutual: boolean; follows: boolean; followedBy: boolean }): string {
+  if (relation.mutual) return 'mútuo'
+  if (relation.follows) return 'segue'
+  if (relation.followedBy) return 'seguidor'
+  return 'sem relação'
+}
+
+function eventLabel(event: DossierEvent): string {
+  const account = `@${event.account}`
+  switch (event.type) {
+    case 'first-seen':
+      return event.state === 'mutual'
+        ? `Apareceu já como mútuo com ${account}`
+        : event.state === 'follows'
+          ? `Começou a seguir ${account}`
+          : `${account} começou a seguir`
+    case 'started-following':
+      return `Começou a seguir ${account}`
+    case 'stopped-following':
+      return `Parou de seguir ${account}`
+    case 'gained-follower':
+      return `${account} começou a seguir`
+    case 'lost-follower':
+      return `${account} deixou de seguir`
+    case 'became-mutual':
+      return `Virou mútuo com ${account}`
+    case 'mutual-ended':
+      return `Relação mútua com ${account} terminou`
+    default:
+      return `Mudança de relação com ${account}`
+  }
 }
 
 function readFreePositions(): Record<string, SavedPosition> {
@@ -263,6 +337,15 @@ export function GraphPage({
   const [nodeFilters, setNodeFilters] = useState<Record<string, NodeVisibility>>(readNodeFilters)
   const [freeMode, setFreeMode] = useState(readFreeMode)
   const [nodeScale, setNodeScale] = useState(readNodeScale)
+  const [closenessMode, setClosenessMode] = useState(readClosenessMode)
+  const [closenessScope, setClosenessScope] = useState(readClosenessScope)
+  const [dossier, setDossier] = useState<Dossier | null>(null)
+  const [dossierLoading, setDossierLoading] = useState(false)
+  const [dossierError, setDossierError] = useState('')
+  const [noteDraft, setNoteDraft] = useState('')
+  const [tagsDraft, setTagsDraft] = useState('')
+  const [notesSaving, setNotesSaving] = useState(false)
+  const [notesSaved, setNotesSaved] = useState(false)
   const [initialFreePositions] = useState(readFreePositions)
 
   const wrapperRef = useRef<HTMLDivElement>(null)
@@ -279,6 +362,7 @@ export function GraphPage({
   const renderScreenRef = useRef(new Map<string, { x: number; y: number; radius: number }>())
   const fittedRef = useRef(false)
   const drawRef = useRef<() => void>(() => {})
+  const panelRef = useRef<HTMLElement>(null)
   const dragRef = useRef<{
     kind: 'node' | 'pan'
     node?: SimNode
@@ -348,6 +432,25 @@ export function GraphPage({
   }, [data, globalFilters, nodeFilters])
   const selectedNode = visibleGraph?.nodes.find((node) => node.id === selectedId)
   const selectedFilter = selectedNode ? nodeFilters[selectedNode.id] ?? ALL_VISIBLE : ALL_VISIBLE
+  const closenessAnchors = useMemo(() => visibleGraph?.nodes.filter((node) => node.kind !== 'connection') ?? [], [visibleGraph])
+  const activeClosenessScope = closenessScope === 'all' || closenessAnchors.some((node) => node.id === closenessScope) ? closenessScope : 'all'
+  const closenessRanking = useMemo(() => {
+    if (!visibleGraph) return []
+    const rows = visibleGraph.nodes
+      .filter((node) => node.kind === 'connection' && node.closeness)
+      .map((node) => {
+        const closeness = node.closeness
+        if (!closeness) return null
+        const relation = activeClosenessScope === 'all' ? null : closeness.anchors.find((anchor) => anchor.id === activeClosenessScope)
+        const score = activeClosenessScope === 'all' ? closeness.score : relation?.score ?? 0
+        const mutual = activeClosenessScope === 'all' ? closeness.mutualAnchors > 0 : Boolean(relation?.mutual)
+        return { node, score, overall: closeness.score, mutual, tier: scoreTier(score) }
+      })
+      .filter((row): row is { node: GraphNode; score: number; overall: number; mutual: boolean; tier: ClosenessTier } => Boolean(row && row.score > 0))
+      .sort((a, b) => b.score - a.score || b.overall - a.overall || a.node.id.localeCompare(b.node.id))
+      .slice(0, 12)
+    return rows
+  }, [activeClosenessScope, visibleGraph])
 
   useEffect(() => {
     let cancelled = false
@@ -893,13 +996,20 @@ export function GraphPage({
         for (let y = offsetY; y < height; y += grid) context.fillRect(x, y, 1, 1)
       }
 
+      const closenessScoreFor = (node: SimNode) => {
+        if (!closenessMode || node.kind !== 'connection' || !node.closeness) return 0
+        if (activeClosenessScope === 'all') return node.closeness.score
+        return node.closeness.anchors.find((anchor) => anchor.id === activeClosenessScope)?.score ?? 0
+      }
+
       const screenById = new Map<string, { x: number; y: number; radius: number }>()
       for (const node of nodes) {
         const zoomScale = node.kind === 'connection' ? connectionZoom : anchorZoom
+        const closenessBoost = node.kind === 'connection' ? 1 + (closenessScoreFor(node) / 100) * 0.5 : 1
         screenById.set(node.id, {
           x: (node.x ?? 0) * transform.k + transform.x,
           y: (node.y ?? 0) * transform.k + transform.y,
-          radius: nodeRadius(node) * nodeScale * zoomScale,
+          radius: nodeRadius(node) * nodeScale * zoomScale * closenessBoost,
         })
       }
 
@@ -1144,13 +1254,21 @@ export function GraphPage({
         if (x < -60 || x > width + 60 || y < -60 || y > height + 60) continue
         const queryMatch = normalizedQuery && node.id.includes(normalizedQuery)
         const dimmed = (normalizedQuery && !queryMatch) || (focus && !neighbors.has(node.id))
-        context.globalAlpha = dimmed ? .16 : 1
         const selected = node.id === selectedId
         const hovered = node.id === hoverRef.current
         const radius = screen.radius * (selected ? 1.12 : 1)
         const isAnchor = node.kind !== 'connection'
+        const closenessScore = closenessScoreFor(node)
+        const closenessAlpha = closenessMode && !isAnchor ? (selected || hovered ? 1 : 0.62 + (closenessScore / 100) * 0.38) : 1
+        context.globalAlpha = (dimmed ? .16 : 1) * closenessAlpha
 
         if (!isAnchor) {
+          if (closenessScore > 10) {
+            context.beginPath()
+            context.arc(x, y, radius + 3 + (closenessScore / 100) * 7, 0, Math.PI * 2)
+            context.fillStyle = `rgba(181, 138, 76, ${0.05 + (closenessScore / 100) * 0.26})`
+            context.fill()
+          }
           context.beginPath()
           context.arc(x, y, radius + 2.4, 0, Math.PI * 2)
           context.fillStyle = SURFACE
@@ -1166,6 +1284,7 @@ export function GraphPage({
         context.arc(x, y, radius, 0, Math.PI * 2)
         if (node.kind === 'tracked') context.fillStyle = INK
         else if (node.kind === 'favorite') context.fillStyle = MUTUAL
+        else if (closenessMode) context.fillStyle = closenessScore >= 75 ? '#f0dcb6' : closenessScore >= 50 ? '#f7eeda' : closenessScore >= 25 ? '#fbf7ef' : '#ffffff'
         else if (toneById.get(node.id) === 'mutual') context.fillStyle = '#fbf4e7'
         else if (toneById.get(node.id) === 'following') context.fillStyle = '#edf6f0'
         else if (toneById.get(node.id) === 'follower') context.fillStyle = '#fbf0ed'
@@ -1186,6 +1305,13 @@ export function GraphPage({
                   : '#b4b8c0'
             : '#ffffff'
         context.stroke()
+        if (!isAnchor && closenessMode && closenessScore >= 50) {
+          context.beginPath()
+          context.arc(x, y, radius + 2.2, 0, Math.PI * 2)
+          context.strokeStyle = `rgba(181, 138, 76, ${0.2 + (closenessScore / 100) * 0.55})`
+          context.lineWidth = 1 + (closenessScore / 100) * 0.8
+          context.stroke()
+        }
         if (selected) {
           context.beginPath()
           context.arc(x, y, radius + 4.5, 0, Math.PI * 2)
@@ -1240,7 +1366,7 @@ export function GraphPage({
     }
     drawRef.current = draw
     draw()
-  }, [freeMode, hoverRef, nodeScale, query, selectedId, size])
+  }, [activeClosenessScope, closenessMode, freeMode, hoverRef, nodeScale, query, selectedId, size])
 
   useEffect(() => {
     if (!filterOpen) return
@@ -1263,6 +1389,48 @@ export function GraphPage({
   }, [nodeScale])
 
   useEffect(() => {
+    try { localStorage.setItem(CLOSENESS_MODE_KEY, closenessMode ? '1' : '0') } catch { /* O modo continua nesta sessão. */ }
+  }, [closenessMode])
+
+  useEffect(() => {
+    try { localStorage.setItem(CLOSENESS_SCOPE_KEY, closenessScope) } catch { /* O escopo continua nesta sessão. */ }
+  }, [closenessScope])
+
+  useEffect(() => {
+    if (!selectedId) return
+    panelRef.current?.scrollTo({ top: 0 })
+  }, [selectedId])
+
+  useEffect(() => {
+    if (!selectedId) {
+      setDossier(null)
+      setDossierError('')
+      setDossierLoading(false)
+      return
+    }
+    let cancelled = false
+    setDossierLoading(true)
+    setDossierError('')
+    loadDossier(selectedId)
+      .then((value) => {
+        if (cancelled) return
+        setDossier(value)
+        setNoteDraft(value.notes.note)
+        setTagsDraft(value.notes.tags.join(', '))
+        setNotesSaved(false)
+      })
+      .catch((error) => {
+        if (cancelled) return
+        setDossier(null)
+        setDossierError(error instanceof Error ? error.message : 'Não consegui carregar o dossiê.')
+      })
+      .finally(() => {
+        if (!cancelled) setDossierLoading(false)
+      })
+    return () => { cancelled = true }
+  }, [favorites, selectedId, snapshots])
+
+  useEffect(() => {
     try { localStorage.setItem(GLOBAL_FILTERS_KEY, JSON.stringify(globalFilters)) } catch { /* O filtro continua em memória. */ }
   }, [globalFilters])
 
@@ -1280,6 +1448,26 @@ export function GraphPage({
     }
     freePositionsRef.current = saved
     try { localStorage.setItem(FREE_POSITIONS_KEY, JSON.stringify(saved)) } catch { /* A posição continua em memória. */ }
+  }
+
+  async function handleSaveNotes() {
+    if (!selectedNode) return
+    setNotesSaving(true)
+    setDossierError('')
+    try {
+      const notes = await saveDossierNotes(
+        selectedNode.id,
+        noteDraft,
+        tagsDraft.split(',').map((tag) => tag.trim()).filter(Boolean),
+      )
+      setDossier((current) => current ? { ...current, notes } : current)
+      setNotesSaved(true)
+      window.setTimeout(() => setNotesSaved(false), 2500)
+    } catch (error) {
+      setDossierError(error instanceof Error ? error.message : 'Não consegui salvar a nota.')
+    } finally {
+      setNotesSaving(false)
+    }
   }
 
   const relationshipCounts = useMemo(() => {
@@ -1359,6 +1547,9 @@ export function GraphPage({
               />
               {query && <button type="button" aria-label="Limpar busca" onClick={() => setQuery('')}><X size={12} /></button>}
             </label>
+            <button className={`button button--outline button--small graph-closeness-toggle ${closenessMode ? 'is-active' : ''}`} onClick={() => setClosenessMode((value) => !value)} aria-pressed={closenessMode} title="Ver um mapa de calor e o ranking de proximidade das pessoas">
+              <Flame size={14} /> Proximidade
+            </button>
             <button className={`button button--outline button--small graph-free-toggle ${freeMode ? 'is-active' : ''}`} onClick={() => setFreeMode((value) => !value)} aria-pressed={freeMode} title={freeMode ? 'Desligar arrasto livre' : 'Arraste com física: conexões reagem e perfis acompanhados ficam fixos'}>
               <Move size={14} /> Arrasto livre
             </button>
@@ -1396,6 +1587,44 @@ export function GraphPage({
             <span><Star size={11} fill="currentColor" /> favorito</span>
           </div>
           {freeMode && <div className="graph-free-note"><Move size={12} /> Arraste um perfil: as conexões reagem, os acompanhados ficam fixos.</div>}
+          {closenessMode && (
+            <aside className="closeness-panel">
+              <div className="closeness-panel__head">
+                <strong>Mais próximos</strong>
+                <select value={activeClosenessScope} onChange={(event) => setClosenessScope(event.target.value)} aria-label="Escopo da proximidade">
+                  <option value="all">Rede inteira</option>
+                  {closenessAnchors.map((anchor) => <option key={anchor.id} value={anchor.id}>@{anchor.id}</option>)}
+                </select>
+              </div>
+              <div className="closeness-panel__scale"><span>distante</span><i /><span>íntimo</span></div>
+              <p className="closeness-panel__hint">Tamanho e cor indicam proximidade; o contorno mantém o tipo de relação.</p>
+              {closenessRanking.length === 0 ? (
+                <p className="closeness-panel__empty">Nenhuma conexão com proximidade neste recorte.</p>
+              ) : (
+                <div className="closeness-panel__list">
+                  {closenessRanking.map((row, index) => (
+                    <button
+                      key={row.node.id}
+                      type="button"
+                      className="closeness-row"
+                      onClick={() => {
+                        const node = nodesRef.current.find((item) => item.id === row.node.id)
+                        if (node) centerOn(node)
+                      }}
+                    >
+                      <span className="closeness-row__rank">{index + 1}</span>
+                      <span className="closeness-row__main">
+                        <strong>@{row.node.id}</strong>
+                        <small>{TIER_LABELS[row.tier]}{row.mutual ? ' · mútuo' : ''}{activeClosenessScope !== 'all' ? ` · geral ${row.overall}` : ''}</small>
+                        <i><b style={{ width: `${row.score}%` }} /></i>
+                      </span>
+                      <span className="closeness-row__score">{row.score}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </aside>
+          )}
           <div className="graph-zoom">
             <button aria-label="Aproximar" onClick={() => zoomAt(size.width / 2, size.height / 2, 1.22)}><Plus size={14} /></button>
             <button aria-label="Afastar" onClick={() => zoomAt(size.width / 2, size.height / 2, 0.82)}><Minus size={14} /></button>
@@ -1413,25 +1642,171 @@ export function GraphPage({
             </div>
           )}
           {selectedNode && (
-            <aside className="graph-panel">
+            <aside ref={panelRef} className={`graph-panel ${dossier && dossier.handle === selectedNode.id ? 'has-dossier' : ''}`}>
               <div className="graph-panel__head">
                 <span className="graph-panel__avatar">{selectedNode.id.slice(0, 1).toUpperCase()}</span>
-                <div><strong>@{selectedNode.id}</strong><span>{selectedNode.kind === 'tracked' ? 'Perfil monitorado' : selectedNode.kind === 'favorite' ? 'Favorito' : 'Conexão'}</span></div>
+                <div>
+                  <strong>@{selectedNode.id}</strong>
+                  <span>{selectedNode.kind === 'tracked' ? 'Perfil monitorado' : selectedNode.kind === 'favorite' ? 'Favorito' : 'Conexão'}</span>
+                </div>
                 <button className="icon-button" aria-label="Fechar detalhes" onClick={() => setSelectedId('')}><X size={15} /></button>
               </div>
-              {selectedNode.tracked ? (
-                <div className="graph-panel__metrics">
-                  <span><small>Seguidores</small><strong>{selectedNode.followersCount ?? 0}</strong></span>
-                  <span><small>Seguindo</small><strong>{selectedNode.followingCount ?? 0}</strong></span>
-                </div>
+
+              {dossierLoading && <div className="dossier-loading"><span className="spinner spinner--dark" /> Carregando dossiê…</div>}
+              {dossierError && <p className="graph-panel__note dossier-error">{dossierError}</p>}
+
+              {dossier && dossier.handle === selectedNode.id ? (
+                <>
+                  {dossier.closeness && (
+                    <section className="dossier-score">
+                      <div className="dossier-score__top">
+                        <div>
+                          <span className="dossier-eyebrow">Proximidade geral</span>
+                          <div className="dossier-score__number">{dossier.closeness.score}<small>/100</small></div>
+                        </div>
+                        <span className={`dossier-tier is-${dossier.closeness.tier}`}>{TIER_LABELS[dossier.closeness.tier]}</span>
+                      </div>
+                      <div className="dossier-score__bar"><i style={{ width: `${dossier.closeness.score}%` }} /></div>
+                      <div className="dossier-components">
+                        {CLOSENESS_COMPONENTS.map(([key, label]) => (
+                          <div className="dossier-component" key={key}>
+                            <span>{label}</span>
+                            <i><b style={{ width: `${dossier.closeness!.components[key]}%` }} /></i>
+                            <strong>{dossier.closeness!.components[key]}</strong>
+                          </div>
+                        ))}
+                      </div>
+                      <p className="dossier-hint">Mútuo com {dossier.closeness.mutualAnchors} de {dossier.closeness.anchorCount} {dossier.closeness.anchorCount === 1 ? 'perfil conectado' : 'perfis conectados'}.</p>
+                      {activeClosenessScope !== 'all' && (() => {
+                        const relation = dossier.relationships.find((item) => item.id === activeClosenessScope)
+                        if (!relation || relation.score <= 0) return null
+                        return <p className="dossier-scope">Com @{activeClosenessScope}: <strong>{relation.score}</strong> · {TIER_LABELS[scoreTier(relation.score)]}</p>
+                      })()}
+                    </section>
+                  )}
+
+                  {dossier.isAnchor ? (
+                    <>
+                      <div className="graph-panel__metrics">
+                        <span><small>Seguidores</small><strong>{dossier.followersCount ?? 0}</strong></span>
+                        <span><small>Seguindo</small><strong>{dossier.followingCount ?? 0}</strong></span>
+                      </div>
+                      {dossier.closest.length > 0 && (
+                        <section className="dossier-section">
+                          <h3>Mais próximos de @{dossier.handle}</h3>
+                          <div className="dossier-closest">
+                            {dossier.closest.map((item, index) => (
+                              <button
+                                key={item.id}
+                                type="button"
+                                className="dossier-closest__row"
+                                onClick={() => {
+                                  const node = nodesRef.current.find((candidate) => candidate.id === item.id)
+                                  if (node) centerOn(node)
+                                }}
+                              >
+                                <span>{index + 1}</span>
+                                <strong>@{item.id}</strong>
+                                <small>{item.mutual ? 'mútuo' : 'conexão'}{item.overall !== item.score ? ` · geral ${item.overall}` : ''}</small>
+                                <i><b style={{ width: `${item.score}%` }} /></i>
+                                <em>{item.score}</em>
+                              </button>
+                            ))}
+                          </div>
+                        </section>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <div className="dossier-stats">
+                        <span><small>Primeira vez</small><strong>{dossier.summary.firstSeen ? formatDate(dossier.summary.firstSeen) : '—'}</strong></span>
+                        <span><small>Última vez</small><strong>{dossier.summary.lastSeen ? formatDate(dossier.summary.lastSeen) : '—'}</strong></span>
+                        <span><small>Verificações</small><strong>{dossier.summary.scansPresent}/{dossier.summary.scansTotal}</strong></span>
+                        <span><small>Primeiro mútuo</small><strong>{dossier.summary.mutualSince ? formatDate(dossier.summary.mutualSince) : '—'}</strong></span>
+                      </div>
+
+                      {dossier.relationships.length > 0 && (
+                        <section className="dossier-section">
+                          <h3>Relações com monitorados</h3>
+                          <div className="dossier-relations">
+                            {dossier.relationships.map((relation) => (
+                              <div className="dossier-relation" key={relation.id}>
+                                <span className={`dossier-relation__dot is-${relation.mutual ? 'mutual' : relation.follows ? 'following' : relation.followedBy ? 'follower' : 'none'}`} />
+                                <span className="dossier-relation__id">@{relation.id}</span>
+                                <span className="dossier-relation__label">{relationshipLabel(relation)}</span>
+                                {relation.score > 0 && <span className="dossier-relation__score">{relation.score}</span>}
+                              </div>
+                            ))}
+                          </div>
+                        </section>
+                      )}
+
+                      {dossier.closeness && dossier.closeness.anchorCount > 1 && (
+                        <section className="dossier-bridge">
+                          <div className="dossier-bridge__head">
+                            <GitBranch size={14} />
+                            <strong>Ponte</strong>
+                            {dossier.closeness.critical && <span className="dossier-bridge__critical">crítica</span>}
+                          </div>
+                          <p>Conecta {dossier.closeness.anchorCount} perfis acompanhados e forma {dossier.closeness.bridgePairs} {dossier.closeness.bridgePairs === 1 ? 'par de caminho' : 'pares de caminho'}.</p>
+                          {dossier.closeness.critical && <small>Sem essa pessoa, dois ou mais perfis ficam sem caminho entre si.</small>}
+                        </section>
+                      )}
+                    </>
+                  )}
+
+                  {dossier.events.length > 0 && (
+                    <section className="dossier-section">
+                      <h3>Linha do tempo</h3>
+                      <div className="dossier-timeline">
+                        {dossier.events.slice(0, 8).map((event, index) => (
+                          <div className="dossier-event" key={`${event.at}-${event.account}-${event.type}-${index}`}>
+                            <span className="dossier-event__date">{formatDate(event.at)}</span>
+                            <span className="dossier-event__text">{eventLabel(event)}{event.partial && <em>parcial</em>}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  <section className="dossier-notes">
+                    <h3><StickyNote size={13} /> Notas</h3>
+                    <textarea
+                      value={noteDraft}
+                      onChange={(event) => { setNoteDraft(event.target.value); setNotesSaved(false) }}
+                      placeholder="Anotações locais sobre essa pessoa…"
+                      rows={3}
+                    />
+                    <input
+                      value={tagsDraft}
+                      onChange={(event) => { setTagsDraft(event.target.value); setNotesSaved(false) }}
+                      placeholder="tags separadas por vírgula"
+                      aria-label="Tags"
+                    />
+                    <div className="dossier-notes__footer">
+                      <button className="button button--outline button--small" onClick={handleSaveNotes} disabled={notesSaving}>{notesSaving ? 'Salvando…' : 'Salvar nota'}</button>
+                      {notesSaved && <span className="dossier-notes__saved">Salvo</span>}
+                    </div>
+                  </section>
+                </>
               ) : (
-                <p className="graph-panel__note">{selectedNode.kind === 'favorite' ? 'Favorito ainda sem verificação própria.' : 'Conexão encontrada nas listas salvas.'}</p>
+                <>
+                  {selectedNode.tracked ? (
+                    <div className="graph-panel__metrics">
+                      <span><small>Seguidores</small><strong>{selectedNode.followersCount ?? 0}</strong></span>
+                      <span><small>Seguindo</small><strong>{selectedNode.followingCount ?? 0}</strong></span>
+                    </div>
+                  ) : (
+                    <p className="graph-panel__note">{selectedNode.kind === 'favorite' ? 'Favorito ainda sem verificação própria.' : 'Conexão encontrada nas listas salvas.'}</p>
+                  )}
+                  <div className="graph-panel__relations">
+                    <span><strong>{relationshipCounts.following}</strong> segue</span>
+                    <span><strong>{relationshipCounts.followers}</strong> seguidores</span>
+                    <span><strong>{relationshipCounts.mutual}</strong> {relationshipCounts.mutual === 1 ? 'mútuo' : 'mútuos'}</span>
+                  </div>
+                </>
               )}
-              <div className="graph-panel__relations">
-                <span><strong>{relationshipCounts.following}</strong> segue</span>
-                <span><strong>{relationshipCounts.followers}</strong> seguidores</span>
-                <span><strong>{relationshipCounts.mutual}</strong> {relationshipCounts.mutual === 1 ? 'mútuo' : 'mútuos'}</span>
-              </div>
+
               {selectedNode.capturedAt && <p className="graph-panel__date">Última verificação em {formatDate(selectedNode.capturedAt)} às {formatTime(selectedNode.capturedAt)}</p>}
               <div className="graph-panel__filters">
                 <span className="graph-panel__filters-title">Mostrar neste nó</span>

@@ -57,6 +57,10 @@ O botão **Apenas relações** abre um filtro global com os tipos **Segue**, **S
 
 O modo **Arrasto livre** mantém a física apenas durante o arrasto: ao puxar um nó, as conexões reagem como no modo normal, mas os perfis acompanhados ficam travados no lugar; só os perfis não acompanhados se movem. Ao soltar, o nó fica exatamente onde foi largado, a reação assenta e congela. As arestas ficam retas nesse modo. O modo e as posições ficam salvos no navegador e sobrevivem a recarregar a página ou a um Ctrl+Shift+R, inclusive ao trocar de página e voltar. As conexões têm halo e as linhas têm contorno claro para continuarem legíveis quando ficam próximas. Ao desligar o arrasto livre, a simulação volta a organizar o grafo.
 
+O botão **Proximidade** liga um mapa de calor com o ranking das pessoas mais próximas. A nota de 0 a 100 combina **mútuos**, **alcance entre perfis acompanhados**, **pontes** (incluindo bônus para pontes críticas), **longevidade/consistência** e **presença recente**. Você pode ver a rede inteira ou escolher um perfil para ranquear só quem se conecta a ele; tamanho e cor dos pontos indicam a proximidade, e o contorno mantém o tipo de relação.
+
+Clicar em qualquer nó abre o **dossiê**: nota de proximidade com a composição, primeira e última vez visto, verificações em que apareceu, primeiro mútuo, relações com cada perfil monitorado, informação de ponte, linha do tempo de mudanças e **notas/tags locais**. As notas entram no backup.
+
 Favoritos podem ser marcados com a estrela na visualização das listas. Eles aparecem na seção **Favoritos** de Perfis e viram nós do grafo mesmo antes de terem uma verificação própria.
 
 ## Arquivados

@@ -91,6 +91,12 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       handle TEXT PRIMARY KEY,
       archived_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS notes (
+      handle TEXT PRIMARY KEY,
+      note TEXT NOT NULL DEFAULT '',
+      tags TEXT NOT NULL DEFAULT '[]',
+      updated_at INTEGER NOT NULL
+    );
   `)
 
   const selectAccount = db.prepare('SELECT handle, created_at FROM accounts WHERE handle = ?')
@@ -121,9 +127,21 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
   const selectArchived = db.prepare('SELECT handle FROM archived_profiles ORDER BY archived_at DESC, handle ASC')
   const insertArchived = db.prepare('INSERT INTO archived_profiles (handle, archived_at) VALUES (?, ?) ON CONFLICT(handle) DO NOTHING')
   const deleteArchived = db.prepare('DELETE FROM archived_profiles WHERE handle = ?')
+  const selectNotes = db.prepare('SELECT note, tags, updated_at FROM notes WHERE handle = ?')
+  const upsertNotes = db.prepare(`
+    INSERT INTO notes (handle, note, tags, updated_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT(handle) DO UPDATE SET note = excluded.note, tags = excluded.tags, updated_at = excluded.updated_at
+  `)
   const edgeCache = new Map()
   let graphCache = null
+  let historyCache = null
   const MAX_GRAPH_CONNECTIONS = 320
+  const DAY_MS = 24 * 60 * 60 * 1000
+
+  function invalidateCaches() {
+    graphCache = null
+    historyCache = null
+  }
 
   function loadAccountData() {
     const accounts = db.prepare('SELECT handle, created_at FROM accounts ORDER BY created_at ASC').all()
@@ -146,14 +164,14 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     const handle = normalizeHandle(handleInput)
     if (!handle) throw new Error('Digite um @ válido para favoritar.')
     insertFavorite.run(handle, Date.now())
-    graphCache = null
+    invalidateCaches()
     return loadFavorites()
   }
 
   function removeFavorite(handleInput) {
     const handle = normalizeHandle(handleInput)
     if (handle) deleteFavorite.run(handle)
-    graphCache = null
+    invalidateCaches()
     return loadFavorites()
   }
 
@@ -165,14 +183,14 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     const handle = normalizeHandle(handleInput)
     if (!handle) throw new Error('Digite um @ válido para arquivar.')
     insertArchived.run(handle, Date.now())
-    graphCache = null
+    invalidateCaches()
     return loadArchived()
   }
 
   function unarchiveProfile(handleInput) {
     const handle = normalizeHandle(handleInput)
     if (handle) deleteArchived.run(handle)
-    graphCache = null
+    invalidateCaches()
     return loadArchived()
   }
 
@@ -189,6 +207,110 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     return lists
   }
 
+  function getHistoryStats(allSnapshots, archived) {
+    const cacheKey = `${allSnapshots.map((row) => row.snapshot_key).sort().join('|')}#${[...archived].sort().join(',')}`
+    if (historyCache?.key === cacheKey) return historyCache.value
+
+    const snapshots = allSnapshots
+      .filter((row) => !archived.has(row.account_handle))
+      .sort((a, b) => Number(a.captured_at) - Number(b.captured_at))
+    const accountSnapshots = new Map()
+    const stats = new Map()
+
+    const ensureEntry = (handle) => {
+      let entry = stats.get(handle)
+      if (!entry) {
+        entry = {
+          firstSeen: Infinity,
+          lastSeen: -Infinity,
+          mutualSince: Infinity,
+          scans: new Set(),
+          mutualScans: new Set(),
+          accounts: new Set(),
+          perAccount: new Map(),
+        }
+        stats.set(handle, entry)
+      }
+      return entry
+    }
+
+    for (const row of snapshots) {
+      const account = row.account_handle
+      const snapshotKey = row.snapshot_key
+      const capturedAt = Number(row.captured_at)
+      const partial = Boolean(row.truncated) || Boolean(row.limited_by_instagram)
+      let accountInfo = accountSnapshots.get(account)
+      if (!accountInfo) {
+        accountInfo = { snapshots: new Set(), latest: 0, latestSnapshotKey: '', partial: new Set() }
+        accountSnapshots.set(account, accountInfo)
+      }
+      accountInfo.snapshots.add(snapshotKey)
+      if (capturedAt >= accountInfo.latest) {
+        accountInfo.latest = capturedAt
+        accountInfo.latestSnapshotKey = snapshotKey
+      }
+      if (partial) accountInfo.partial.add(snapshotKey)
+
+      const lists = snapshotListsCached(snapshotKey)
+      const followers = new Set(lists.followers)
+      const following = new Set(lists.following)
+      const update = (handle, state) => {
+        const entry = ensureEntry(handle)
+        entry.firstSeen = Math.min(entry.firstSeen, capturedAt)
+        entry.lastSeen = Math.max(entry.lastSeen, capturedAt)
+        entry.scans.add(snapshotKey)
+        entry.accounts.add(account)
+        let relation = entry.perAccount.get(account)
+        if (!relation) {
+          relation = {
+            firstSeen: capturedAt,
+            lastSeen: capturedAt,
+            mutualSince: Infinity,
+            scans: new Set(),
+            followsScans: new Set(),
+            followedByScans: new Set(),
+            mutualScans: new Set(),
+            partialScans: new Set(),
+          }
+          entry.perAccount.set(account, relation)
+        }
+        relation.firstSeen = Math.min(relation.firstSeen, capturedAt)
+        relation.lastSeen = Math.max(relation.lastSeen, capturedAt)
+        relation.scans.add(snapshotKey)
+        if (partial) relation.partialScans.add(snapshotKey)
+        if (state === 'mutual') {
+          relation.followsScans.add(snapshotKey)
+          relation.followedByScans.add(snapshotKey)
+          relation.mutualScans.add(snapshotKey)
+          relation.mutualSince = Math.min(relation.mutualSince, capturedAt)
+          entry.mutualScans.add(snapshotKey)
+          entry.mutualSince = Math.min(entry.mutualSince, capturedAt)
+        } else if (state === 'follows') {
+          relation.followsScans.add(snapshotKey)
+        } else if (state === 'followedBy') {
+          relation.followedByScans.add(snapshotKey)
+        }
+      }
+      for (const handle of followers) update(handle, following.has(handle) ? 'mutual' : 'follows')
+      for (const handle of following) {
+        if (!followers.has(handle)) update(handle, 'followedBy')
+      }
+    }
+
+    for (const entry of stats.values()) {
+      entry.firstSeen = Number.isFinite(entry.firstSeen) ? entry.firstSeen : null
+      entry.lastSeen = Number.isFinite(entry.lastSeen) ? entry.lastSeen : null
+      entry.mutualSince = Number.isFinite(entry.mutualSince) ? entry.mutualSince : null
+      for (const relation of entry.perAccount.values()) {
+        relation.mutualSince = Number.isFinite(relation.mutualSince) ? relation.mutualSince : null
+      }
+    }
+
+    const value = { snapshots, accountSnapshots, stats }
+    historyCache = { key: cacheKey, value }
+    return value
+  }
+
   function getGraph() {
     const latest = new Map()
     const snapshotCounts = new Map()
@@ -201,7 +323,7 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     }
     const favorites = new Set(loadFavorites().filter((handle) => !archived.has(handle)))
     const fingerprint = `${[...latest.entries()].map(([handle, row]) => `${handle}:${row.snapshot_key}`).sort().join('|')}#${[...favorites].sort().join(',')}#${[...archived].sort().join(',')}`
-    if (graphCache?.fingerprint === fingerprint) return graphCache.value
+    if (graphCache?.fingerprint === fingerprint && Date.now() - graphCache.cachedAt < 60 * 60 * 1000) return graphCache.value
 
     const nodes = new Map()
     const directed = new Map()
@@ -277,10 +399,121 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
 
     const anchors = [...nodes.values()].filter((node) => node.tracked || node.favorite)
     const connections = [...nodes.values()].filter((node) => node.kind === 'connection')
+    const history = getHistoryStats(allSnapshots, archived)
+    const totalAnchors = anchors.length
+    const now = Date.now()
+    const adjacency = new Map()
+    for (const { source, target } of directed.values()) {
+      if (!adjacency.has(source)) adjacency.set(source, new Set())
+      if (!adjacency.has(target)) adjacency.set(target, new Set())
+      adjacency.get(source).add(target)
+      adjacency.get(target).add(source)
+    }
+    const isCriticalBridge = (handle, anchorIds) => {
+      if (anchorIds.length < 2) return false
+      const [start, ...rest] = anchorIds
+      const seen = new Set([start])
+      const queue = [start]
+      while (queue.length) {
+        const current = queue.pop()
+        for (const next of adjacency.get(current) ?? []) {
+          if (next === handle || seen.has(next)) continue
+          seen.add(next)
+          queue.push(next)
+        }
+      }
+      return rest.some((anchor) => !seen.has(anchor))
+    }
+    for (const node of connections) {
+      const counts = groupCounts.get(node.id) ?? new Map()
+      const anchorIds = [...counts.keys()]
+      const entry = history.stats.get(node.id)
+      const relevantScans = new Set()
+      for (const anchor of anchorIds) {
+        const account = history.accountSnapshots.get(anchor)
+        if (!account) continue
+        for (const key of account.snapshots) relevantScans.add(key)
+      }
+      let presentRelevant = 0
+      if (entry) {
+        for (const key of entry.scans) if (relevantScans.has(key)) presentRelevant += 1
+      }
+      const presence = relevantScans.size ? presentRelevant / relevantScans.size : 0
+      const mutualContinuity = entry && entry.scans.size ? entry.mutualScans.size / entry.scans.size : 0
+      const ageDays = entry?.firstSeen ? Math.max(0, now - entry.firstSeen) / DAY_MS : 0
+      const recency = entry?.lastSeen ? Math.exp(-Math.max(0, now - entry.lastSeen) / (DAY_MS * 30)) : 0
+      const anchorRelations = []
+      for (const anchor of anchorIds) {
+        const followsAnchor = directed.has(`${node.id}\u0000${anchor}`)
+        const followedByAnchor = directed.has(`${anchor}\u0000${node.id}`)
+        const mutual = followsAnchor && followedByAnchor
+        const relation = entry?.perAccount.get(anchor)
+        const accountScans = history.accountSnapshots.get(anchor)?.snapshots.size ?? 1
+        const relationPresence = relation ? relation.scans.size / Math.max(1, accountScans) : 0
+        const relationMutual = relation && relation.scans.size ? relation.mutualScans.size / relation.scans.size : 0
+        const relationAge = relation?.firstSeen ? Math.max(0, now - relation.firstSeen) / DAY_MS : 0
+        const score = Math.round(Math.min(100,
+          (mutual ? 55 : (followsAnchor || followedByAnchor ? 25 : 0))
+          + relationPresence * 15
+          + Math.min(1, relationAge / 90) * 10
+          + relationMutual * 20,
+        ))
+        anchorRelations.push({
+          id: anchor,
+          mutual,
+          follows: followsAnchor,
+          followedBy: followedByAnchor,
+          score,
+          firstSeen: relation?.firstSeen ?? null,
+          lastSeen: relation?.lastSeen ?? null,
+          mutualSince: relation?.mutualSince ?? null,
+        })
+      }
+      anchorRelations.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
+      const mutualAnchors = anchorRelations.filter((relation) => relation.mutual).length
+      const bridgePairs = anchorIds.length > 1 ? (anchorIds.length * (anchorIds.length - 1)) / 2 : 0
+      const critical = isCriticalBridge(node.id, anchorIds)
+      const mutuality = Math.min(1, mutualAnchors / 3)
+      const reach = Math.min(1, anchorIds.length / Math.max(1, Math.min(4, totalAnchors)))
+      const bridges = Math.min(1, bridgePairs / Math.max(1, totalAnchors - 1))
+      const longevity = Math.min(1, ageDays / 120) * 0.6 + presence * 0.4
+      const score = Math.round(100 * Math.min(1,
+        mutuality * 0.35
+        + reach * 0.2
+        + bridges * 0.15
+        + longevity * 0.2
+        + recency * 0.1
+        + (critical ? 0.08 : 0),
+      ))
+      const tier = score >= 80 ? 'intimo' : score >= 60 ? 'proximo' : score >= 40 ? 'conhecido' : score >= 20 ? 'distante' : 'passageiro'
+      node.closeness = {
+        score,
+        tier,
+        components: {
+          mutuality: Math.round(mutuality * 100),
+          reach: Math.round(reach * 100),
+          bridges: Math.round(bridges * 100),
+          longevity: Math.round(longevity * 100),
+          recency: Math.round(recency * 100),
+        },
+        mutualAnchors,
+        anchorCount: anchorIds.length,
+        bridgePairs,
+        critical,
+        firstSeen: entry?.firstSeen ?? null,
+        lastSeen: entry?.lastSeen ?? null,
+        mutualSince: entry?.mutualSince ?? null,
+        scansPresent: presentRelevant,
+        scansTotal: relevantScans.size,
+        mutualContinuity: Math.round(mutualContinuity * 100),
+        ageDays: Math.round(ageDays),
+        anchors: anchorRelations,
+      }
+    }
     connections.sort((a, b) => {
       const monitorsA = groupCounts.get(a.id)?.size ?? 0
       const monitorsB = groupCounts.get(b.id)?.size ?? 0
-      return monitorsB - monitorsA || b.degree - a.degree || a.id.localeCompare(b.id)
+      return monitorsB - monitorsA || (b.closeness?.score ?? 0) - (a.closeness?.score ?? 0) || b.degree - a.degree || a.id.localeCompare(b.id)
     })
     const selectedConnections = connections.slice(0, MAX_GRAPH_CONNECTIONS)
     const selected = new Set([...anchors.map((node) => node.id), ...selectedConnections.map((node) => node.id)])
@@ -320,8 +553,193 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       },
       truncated: connections.length > MAX_GRAPH_CONNECTIONS,
     }
-    graphCache = { fingerprint, value }
+    graphCache = { fingerprint, value, cachedAt: Date.now() }
     return value
+  }
+
+  function loadNotesFor(handle) {
+    const row = selectNotes.get(handle)
+    if (!row) return { note: '', tags: [], updatedAt: null }
+    const tags = parseJson(row.tags, [])
+    return {
+      note: typeof row.note === 'string' ? row.note : '',
+      tags: Array.isArray(tags) ? tags.filter((tag) => typeof tag === 'string') : [],
+      updatedAt: row.updated_at ? Number(row.updated_at) : null,
+    }
+  }
+
+  function saveNotes(handleInput, data = {}) {
+    const handle = normalizeHandle(handleInput)
+    if (!handle) throw new Error('Digite um @ válido para salvar a nota.')
+    const note = typeof data.note === 'string' ? data.note.slice(0, 4000) : ''
+    const tags = Array.isArray(data.tags)
+      ? [...new Set(data.tags.filter((tag) => typeof tag === 'string').map((tag) => tag.trim()).filter(Boolean))].slice(0, 12)
+      : []
+    upsertNotes.run(handle, note, JSON.stringify(tags), Date.now())
+    return loadNotesFor(handle)
+  }
+
+  function getDossier(handleInput) {
+    const handle = normalizeHandle(handleInput)
+    if (!handle) return null
+    const archived = new Set(loadArchived())
+    const favorites = new Set(loadFavorites().filter((item) => !archived.has(item)))
+    const allSnapshots = db.prepare('SELECT * FROM snapshots ORDER BY captured_at ASC').all()
+    const activeSnapshots = allSnapshots.filter((row) => !archived.has(row.account_handle))
+    const latest = new Map()
+    for (const row of activeSnapshots) {
+      const current = latest.get(row.account_handle)
+      if (!current || Number(row.captured_at) > Number(current.captured_at)) latest.set(row.account_handle, row)
+    }
+    const history = getHistoryStats(allSnapshots, archived)
+    const graph = getGraph()
+    const node = graph.nodes.find((item) => item.id === handle)
+    const entry = history.stats.get(handle)
+    const now = Date.now()
+    const isAnchor = Boolean(node && node.kind !== 'connection') || favorites.has(handle) || latest.has(handle)
+    const anchorIds = [...new Set([...latest.keys(), ...favorites])].filter((anchor) => anchor !== handle && !archived.has(anchor))
+    const relationships = []
+    for (const anchor of anchorIds) {
+      const latestRow = latest.get(anchor)
+      let follows = false
+      let followedBy = false
+      if (latestRow) {
+        const lists = snapshotListsCached(latestRow.snapshot_key)
+        follows = lists.followers.includes(handle)
+        followedBy = lists.following.includes(handle)
+      }
+      const mutual = follows && followedBy
+      const relation = entry?.perAccount.get(anchor)
+      const accountScans = history.accountSnapshots.get(anchor)?.snapshots.size ?? 1
+      const relationPresence = relation ? relation.scans.size / Math.max(1, accountScans) : 0
+      const relationMutual = relation && relation.scans.size ? relation.mutualScans.size / relation.scans.size : 0
+      const relationAge = relation?.firstSeen ? Math.max(0, now - relation.firstSeen) / DAY_MS : 0
+      const score = Math.round(Math.min(100,
+        (mutual ? 55 : (follows || followedBy ? 25 : 0))
+        + relationPresence * 15
+        + Math.min(1, relationAge / 90) * 10
+        + relationMutual * 20,
+      ))
+      relationships.push({
+        id: anchor,
+        mutual,
+        follows,
+        followedBy,
+        score,
+        firstSeen: relation?.firstSeen ?? null,
+        lastSeen: relation?.lastSeen ?? null,
+        mutualSince: relation?.mutualSince ?? null,
+      })
+    }
+    relationships.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
+
+    const events = []
+    const seenAccounts = new Set()
+    const accounts = []
+    for (const row of activeSnapshots) {
+      if (seenAccounts.has(row.account_handle)) continue
+      seenAccounts.add(row.account_handle)
+      accounts.push(row.account_handle)
+    }
+    for (const account of accounts) {
+      const rows = activeSnapshots
+        .filter((row) => row.account_handle === account)
+        .sort((a, b) => Number(a.captured_at) - Number(b.captured_at))
+      let previous = 'none'
+      let seen = false
+      for (const row of rows) {
+        const lists = snapshotListsCached(row.snapshot_key)
+        const follows = lists.followers.includes(handle)
+        const followedBy = lists.following.includes(handle)
+        const partial = Boolean(row.truncated) || Boolean(row.limited_by_instagram)
+        const at = Number(row.captured_at)
+        if (!follows && !followedBy) {
+          if (partial) continue
+          if (previous !== 'none') {
+            const type = previous === 'mutual' ? 'mutual-ended' : previous === 'follows' ? 'stopped-following' : 'lost-follower'
+            events.push({ at, account, type, previous, state: 'none', partial: false })
+          }
+          previous = 'none'
+          continue
+        }
+        const state = follows && followedBy ? 'mutual' : follows ? 'follows' : 'followedBy'
+        if (!seen) {
+          events.push({ at, account, type: 'first-seen', previous: 'none', state, partial })
+          seen = true
+        } else if (state !== previous) {
+          const type = state === 'mutual'
+            ? 'became-mutual'
+            : previous === 'mutual'
+              ? (state === 'follows' ? 'lost-follower' : 'stopped-following')
+              : state === 'follows' ? 'started-following' : 'gained-follower'
+          events.push({ at, account, type, previous, state, partial })
+        }
+        previous = state
+      }
+    }
+    events.sort((a, b) => b.at - a.at)
+
+    let closest = []
+    if (isAnchor) {
+      closest = graph.nodes
+        .filter((item) => item.kind === 'connection' && item.closeness)
+        .map((item) => {
+          const relation = item.closeness.anchors.find((anchor) => anchor.id === handle)
+          if (!relation) return null
+          return {
+            id: item.id,
+            score: relation.score,
+            overall: item.closeness.score,
+            mutual: relation.mutual,
+            firstSeen: relation.firstSeen,
+            lastSeen: relation.lastSeen,
+          }
+        })
+        .filter(Boolean)
+        .sort((a, b) => b.score - a.score || b.overall - a.overall || a.id.localeCompare(b.id))
+        .slice(0, 12)
+    }
+
+    const relevantScans = new Set()
+    for (const relationship of relationships) {
+      if (!relationship.mutual && !relationship.follows && !relationship.followedBy) continue
+      const account = history.accountSnapshots.get(relationship.id)
+      if (!account) continue
+      for (const key of account.snapshots) relevantScans.add(key)
+    }
+    let presentRelevant = 0
+    if (entry) {
+      for (const key of entry.scans) if (relevantScans.has(key)) presentRelevant += 1
+    }
+    const summary = {
+      firstSeen: entry?.firstSeen ?? null,
+      lastSeen: entry?.lastSeen ?? null,
+      mutualSince: entry?.mutualSince ?? null,
+      scansPresent: presentRelevant,
+      scansTotal: relevantScans.size,
+      mutualScans: entry?.mutualScans.size ?? 0,
+      accounts: entry?.accounts.size ?? 0,
+      ageDays: entry?.firstSeen ? Math.round((now - entry.firstSeen) / DAY_MS) : 0,
+      mutualContinuity: entry && entry.scans.size ? Math.round((entry.mutualScans.size / entry.scans.size) * 100) : 0,
+    }
+
+    return {
+      handle,
+      kind: node?.kind ?? (favorites.has(handle) ? 'favorite' : latest.has(handle) ? 'tracked' : 'connection'),
+      isAnchor,
+      tracked: Boolean(latest.has(handle)),
+      favorite: favorites.has(handle),
+      followersCount: node?.followersCount ?? null,
+      followingCount: node?.followingCount ?? null,
+      capturedAt: node?.capturedAt ?? null,
+      snapshotCount: node?.snapshotCount ?? 0,
+      closeness: node?.closeness ?? null,
+      summary,
+      relationships,
+      events: events.slice(0, 60),
+      closest,
+      notes: loadNotesFor(handle),
+    }
   }
 
   function saveSnapshot(handleInput, data = {}) {
@@ -370,7 +788,7 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       throw error
     }
 
-    graphCache = null
+    invalidateCaches()
     return snapshot
   }
 
@@ -379,6 +797,8 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       .map((row) => ({ handle: row.handle, createdAt: Number(row.created_at) }))
     const snapshots = db.prepare('SELECT * FROM snapshots ORDER BY captured_at ASC').all().map(rowToSnapshot)
     const lists = db.prepare('SELECT * FROM lists').all().map(rowToList)
+    const notes = db.prepare('SELECT handle, note, tags, updated_at FROM notes ORDER BY handle ASC').all()
+      .map((row) => ({ handle: row.handle, note: row.note, tags: parseJson(row.tags, []), updatedAt: Number(row.updated_at) }))
     return {
       format: BACKUP_FORMAT,
       version: 1,
@@ -388,6 +808,7 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       lists,
       favorites: loadFavorites(),
       archived: loadArchived(),
+      notes,
     }
   }
 
@@ -490,13 +911,25 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       }
       for (const handle of favoriteHandles) insertFavorite.run(handle, Date.now())
       for (const handle of archivedHandles) insertArchived.run(handle, Date.now())
+      if (Array.isArray(backup.notes)) {
+        for (const entry of backup.notes) {
+          if (!entry || typeof entry.handle !== 'string') continue
+          const handle = normalizeHandle(entry.handle)
+          if (!handle) continue
+          const note = typeof entry.note === 'string' ? entry.note.slice(0, 4000) : ''
+          const tags = Array.isArray(entry.tags)
+            ? [...new Set(entry.tags.filter((tag) => typeof tag === 'string').map((tag) => tag.trim()).filter(Boolean))].slice(0, 12)
+            : []
+          upsertNotes.run(handle, note, JSON.stringify(tags), Number(entry.updatedAt) || Date.now())
+        }
+      }
       db.exec('COMMIT')
     } catch (error) {
       db.exec('ROLLBACK')
       throw error
     }
 
-    graphCache = null
+    invalidateCaches()
     return restored.length
   }
 
@@ -510,7 +943,7 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       const result = db.prepare('DELETE FROM accounts WHERE handle = ?').run(handle)
       deleteArchived.run(handle)
       db.exec('COMMIT')
-      graphCache = null
+      invalidateCaches()
       return Number(result.changes) > 0
     } catch (error) {
       db.exec('ROLLBACK')
@@ -532,6 +965,8 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     archiveProfile,
     unarchiveProfile,
     getGraph,
+    getDossier,
+    saveNotes,
     saveSnapshot,
     createBackup,
     restoreBackup,

@@ -33,9 +33,49 @@ export type ArchiveBackup = {
   lists: SnapshotLists[]
   favorites?: string[]
   archived?: string[]
+  notes?: Array<{ handle: string; note: string; tags: string[]; updatedAt: number }>
 }
 
 export type GraphNodeKind = 'tracked' | 'favorite' | 'connection'
+
+export type ClosenessTier = 'intimo' | 'proximo' | 'conhecido' | 'distante' | 'passageiro'
+
+export type ClosenessComponents = {
+  mutuality: number
+  reach: number
+  bridges: number
+  longevity: number
+  recency: number
+}
+
+export type ClosenessAnchor = {
+  id: string
+  mutual: boolean
+  follows: boolean
+  followedBy: boolean
+  score: number
+  firstSeen: number | null
+  lastSeen: number | null
+  mutualSince: number | null
+}
+
+export type GraphCloseness = {
+  score: number
+  tier: ClosenessTier
+  components: ClosenessComponents
+  mutualAnchors: number
+  anchorCount: number
+  bridgePairs: number
+  critical: boolean
+  firstSeen: number | null
+  lastSeen: number | null
+  mutualSince: number | null
+  scansPresent: number
+  scansTotal: number
+  mutualContinuity: number
+  ageDays: number
+  anchors: ClosenessAnchor[]
+}
 
 export type GraphNode = {
   id: string
@@ -48,6 +88,59 @@ export type GraphNode = {
   snapshotCount: number
   groupId: string
   degree: number
+  closeness?: GraphCloseness | null
+}
+
+export type DossierEvent = {
+  at: number
+  account: string
+  type: string
+  previous: string
+  state: string
+  partial: boolean
+}
+
+export type DossierClosest = {
+  id: string
+  score: number
+  overall: number
+  mutual: boolean
+  firstSeen: number | null
+  lastSeen: number | null
+}
+
+export type DossierNotes = {
+  note: string
+  tags: string[]
+  updatedAt: number | null
+}
+
+export type Dossier = {
+  handle: string
+  kind: GraphNodeKind
+  isAnchor: boolean
+  tracked: boolean
+  favorite: boolean
+  followersCount: number | null
+  followingCount: number | null
+  capturedAt: number | null
+  snapshotCount: number
+  closeness: GraphCloseness | null
+  summary: {
+    firstSeen: number | null
+    lastSeen: number | null
+    mutualSince: number | null
+    scansPresent: number
+    scansTotal: number
+    mutualScans: number
+    accounts: number
+    ageDays: number
+    mutualContinuity: number
+  }
+  relationships: ClosenessAnchor[]
+  events: DossierEvent[]
+  closest: DossierClosest[]
+  notes: DossierNotes
 }
 
 export type GraphEdge = {
@@ -205,4 +298,15 @@ export async function unarchiveProfile(handle: string): Promise<string[]> {
 
 export async function loadGraph(): Promise<GraphData> {
   return apiRequest<GraphData>('/api/graph', {}, 30000)
+}
+
+export async function loadDossier(handle: string): Promise<Dossier> {
+  return apiRequest<Dossier>(`/api/dossier/${encodeURIComponent(handle)}`, {}, 30000)
+}
+
+export async function saveDossierNotes(handle: string, note: string, tags: string[]): Promise<DossierNotes> {
+  return apiRequest<DossierNotes>(`/api/dossier/${encodeURIComponent(handle)}/notes`, {
+    method: 'PUT',
+    body: JSON.stringify({ note, tags }),
+  }, 20000)
 }

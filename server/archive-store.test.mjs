@@ -170,4 +170,50 @@ describe('local archive store', () => {
     expect(store.unarchiveProfile('bravo')).toEqual(['echo'])
     expect(store.getGraph().nodes.map((node) => node.id)).toContain('bravo')
   })
+
+  it('calculates an explainable closeness score and builds a dossier', () => {
+    store.saveSnapshot('alpha', { followers: ['bridge', 'solo'], following: ['bridge'], sourceFiles: ['varredura ao vivo'] })
+    store.saveSnapshot('beta', { followers: ['bridge'], following: ['bridge'], sourceFiles: ['varredura ao vivo'] })
+
+    const graph = store.getGraph()
+    const bridge = graph.nodes.find((node) => node.id === 'bridge')
+    const solo = graph.nodes.find((node) => node.id === 'solo')
+
+    expect(bridge.closeness).toMatchObject({
+      mutualAnchors: 2,
+      anchorCount: 2,
+      bridgePairs: 1,
+      critical: true,
+      tier: 'intimo',
+    })
+    expect(bridge.closeness.score).toBeGreaterThan(solo.closeness.score)
+    expect(solo.closeness).toMatchObject({ mutualAnchors: 0, anchorCount: 1, bridgePairs: 0, critical: false })
+    expect(bridge.closeness.components.mutuality).toBeGreaterThan(solo.closeness.components.mutuality)
+    expect(bridge.closeness.components.bridges).toBeGreaterThan(solo.closeness.components.bridges)
+
+    const dossier = store.getDossier('bridge')
+    expect(dossier).toMatchObject({ handle: 'bridge', kind: 'connection', isAnchor: false, tracked: false })
+    expect(dossier.closeness.score).toBe(bridge.closeness.score)
+    expect(dossier.relationships.filter((relation) => relation.mutual).map((relation) => relation.id).sort()).toEqual(['alpha', 'beta'])
+    expect(dossier.events.map((event) => event.type)).toContain('first-seen')
+    expect(dossier.summary.scansPresent).toBeGreaterThan(0)
+
+    expect(store.saveNotes('bridge', { note: '  ponte principal  ', tags: [' teste ', 'teste', 'ponte'] })).toMatchObject({
+      note: '  ponte principal  ',
+      tags: ['teste', 'ponte'],
+    })
+    expect(store.getDossier('bridge').notes).toMatchObject({ note: '  ponte principal  ', tags: ['teste', 'ponte'] })
+    expect(store.createBackup().notes).toEqual([
+      expect.objectContaining({ handle: 'bridge', note: '  ponte principal  ', tags: ['teste', 'ponte'] }),
+    ])
+  })
+
+  it('does not turn absent handles in partial scans into unfollow events', () => {
+    store.saveSnapshot('alpha', { followers: ['bridge'], following: ['bridge'], sourceFiles: ['varredura ao vivo'] })
+    const before = store.getDossier('bridge').events
+    store.saveSnapshot('alpha', { followers: [], following: [], sourceFiles: ['varredura ao vivo'], truncated: true })
+    const after = store.getDossier('bridge').events
+
+    expect(after).toEqual(before)
+  })
 })

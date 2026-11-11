@@ -313,6 +313,32 @@ app.get('/api/graph', (request, response) => {
   }
 })
 
+app.get('/api/dossier/:handle', (request, response) => {
+  try {
+    const dossier = archive.getDossier(request.params.handle)
+    if (!dossier) {
+      return response.status(404).json({ error: { code: 'dossier_not_found', message: 'Perfil não encontrado no arquivo local.' } })
+    }
+    return response.json(dossier)
+  } catch (error) {
+    console.error('[argos] falha ao montar o dossiê:', error)
+    return response.status(500).json({
+      error: { code: 'dossier_failed', message: 'Não consegui montar o dossiê deste perfil.' },
+    })
+  }
+})
+
+app.put('/api/dossier/:handle/notes', (request, response) => {
+  try {
+    const notes = archive.saveNotes(request.params.handle, request.body ?? {})
+    return response.json(notes)
+  } catch (error) {
+    return response.status(400).json({
+      error: { code: 'notes_failed', message: error instanceof Error ? error.message : 'Não consegui salvar a nota.' },
+    })
+  }
+})
+
 app.use('/api', (request, response) => {
   response.status(404).json({ error: { code: 'not_found', message: 'Rota não encontrada.' } })
 })

@@ -429,6 +429,7 @@ export function GraphPage({
   const [freeMode, setFreeMode] = useState(readFreeMode)
   const [nodeScale, setNodeScale] = useState(readNodeScale)
   const [investigationOpen, setInvestigationOpen] = useState(false)
+  const [investigationEnabled, setInvestigationEnabled] = useState(false)
   const [investigationIds, setInvestigationIds] = useState<string[]>([])
   const [investigationQuery, setInvestigationQuery] = useState('')
   const [investigationAllPairs, setInvestigationAllPairs] = useState(false)
@@ -480,7 +481,7 @@ export function GraphPage({
     () => (data ? buildInvestigation(data, investigationIds, investigationCenter) : null),
     [data, investigationCenter, investigationIds],
   )
-  const investigationActive = Boolean(investigationResult)
+  const investigationActive = investigationEnabled && Boolean(investigationResult)
   const investigationTargetSet = useMemo(() => new Set(investigationResult?.targets ?? []), [investigationResult])
   const visibleGraph = useMemo(() => {
     if (!data) return null
@@ -1612,6 +1613,17 @@ export function GraphPage({
   }, [filterOpen])
 
   useEffect(() => {
+    if (!investigationOpen) return
+    const close = (event: PointerEvent) => {
+      const target = event.target
+      if (target instanceof Element && target.closest('.graph-investigate-control, .investigation-panel')) return
+      setInvestigationOpen(false)
+    }
+    document.addEventListener('pointerdown', close)
+    return () => document.removeEventListener('pointerdown', close)
+  }, [investigationOpen])
+
+  useEffect(() => {
     try { localStorage.setItem(FREE_MODE_KEY, freeMode ? '1' : '0') } catch { /* O modo funciona só nesta sessão. */ }
   }, [freeMode])
 
@@ -1787,9 +1799,29 @@ export function GraphPage({
               />
               {query && <button type="button" aria-label="Limpar busca" onClick={() => setQuery('')}><X size={12} /></button>}
             </label>
-            <button className={`button button--outline button--small graph-investigate-toggle ${investigationOpen || investigationActive ? 'is-active' : ''}`} onClick={() => setInvestigationOpen((value) => !value)} aria-expanded={investigationOpen} aria-pressed={investigationActive} title="Mostrar ou ocultar o painel de investigação de relações">
-              <Waypoints size={14} /> Investigar <ChevronDown size={13} className={`graph-investigate-chevron ${investigationOpen ? 'is-open' : ''}`} />
-            </button>
+            <div className={`graph-investigate-control ${investigationEnabled ? 'is-active' : ''}`}>
+              <button
+                className={`graph-investigate-toggle ${investigationEnabled ? 'is-active' : ''}`}
+                onClick={() => {
+                  const next = !investigationEnabled
+                  setInvestigationEnabled(next)
+                  if (next && investigationIds.length < 2) setInvestigationOpen(true)
+                }}
+                aria-pressed={investigationEnabled}
+                title="Ativar ou desativar a investigação"
+              >
+                <Waypoints size={14} /> Investigar
+              </button>
+              <button
+                className={`graph-investigate-chevron ${investigationOpen ? 'is-active' : ''}`}
+                onClick={() => setInvestigationOpen((value) => !value)}
+                aria-expanded={investigationOpen}
+                aria-label="Configurar investigação"
+                title="Configurar investigação"
+              >
+                <ChevronDown size={14} />
+              </button>
+            </div>
             <button className={`button button--outline button--small graph-closeness-toggle ${closenessMode ? 'is-active' : ''}`} onClick={() => setClosenessMode((value) => !value)} aria-pressed={closenessMode} title="Ver um mapa de calor e o ranking de proximidade das pessoas">
               <Flame size={14} /> Proximidade
             </button>
@@ -1986,11 +2018,12 @@ export function GraphPage({
               )}
 
               <div className="investigation-footer">
-                <button className="text-button" onClick={() => { setInvestigationIds([]); setInvestigationQuery(''); setInvestigationAllPairs(false); setInvestigationCenterId('') }}>Limpar</button>
+                <button className="text-button" onClick={() => { setInvestigationIds([]); setInvestigationQuery(''); setInvestigationAllPairs(false); setInvestigationCenterId(''); setInvestigationEnabled(false) }}>Limpar</button>
                 <button className="text-button" onClick={() => {
                   setInvestigationIds([])
                   setInvestigationQuery('')
                   setInvestigationOpen(false)
+                  setInvestigationEnabled(false)
                   setInvestigationAllPairs(false)
                   setInvestigationCenterId('')
                 }}>Sair</button>

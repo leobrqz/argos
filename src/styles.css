@@ -1339,6 +1339,8 @@ a { color: inherit; }
 .graph-panel__external:hover { color: var(--ink); }
 .graph-closeness-toggle.is-active { border-color: #e6d3ad; background: #fbf4e7; color: #8a6428; }
 .graph-investigate-toggle.is-active { border-color: #c9b28a; background: #fbf4e7; color: #7a551f; }
+.graph-investigate-chevron { transition: transform .15s ease; }
+.graph-investigate-chevron.is-open { transform: rotate(180deg); }
 .graph-relations-toggle:disabled, .graph-filter-chevron:disabled { opacity: .45; cursor: not-allowed; }
 .investigation-panel {
   position: absolute;
@@ -1362,8 +1364,6 @@ a { color: inherit; }
 .investigation-panel__head > div { display: flex; min-width: 0; flex-direction: column; gap: 2px; }
 .investigation-panel__head strong { color: var(--ink); font-size: 12.5px; font-weight: 600; }
 .investigation-panel__head span { color: var(--muted); font-size: 10px; }
-.investigation-panel__actions { display: flex; align-items: center; gap: 2px; }
-.investigation-collapsed-summary { margin: 0; color: var(--muted); font-size: 10.5px; }
 .investigation-targets { display: flex; flex-wrap: wrap; gap: 5px; }
 .investigation-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; border: 1px solid #dcc9a5; border-radius: 999px; background: #fbf4e7; color: #7a551f; font-size: 10.5px; font-weight: 600; }
 .investigation-chip:hover { border-color: #c9b28a; background: #f7ecd9; }

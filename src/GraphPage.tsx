@@ -27,7 +27,6 @@ import {
   Search,
   Star,
   StickyNote,
-  ChevronUp,
   Waypoints,
   X,
 } from 'lucide-react'
@@ -429,12 +428,11 @@ export function GraphPage({
   const [nodeFilters, setNodeFilters] = useState<Record<string, NodeVisibility>>(readNodeFilters)
   const [freeMode, setFreeMode] = useState(readFreeMode)
   const [nodeScale, setNodeScale] = useState(readNodeScale)
-  const [investigationMode, setInvestigationMode] = useState(false)
+  const [investigationOpen, setInvestigationOpen] = useState(false)
   const [investigationIds, setInvestigationIds] = useState<string[]>([])
   const [investigationQuery, setInvestigationQuery] = useState('')
   const [investigationAllPairs, setInvestigationAllPairs] = useState(false)
   const [investigationCenterId, setInvestigationCenterId] = useState('')
-  const [investigationCollapsed, setInvestigationCollapsed] = useState(false)
   const [closenessMode, setClosenessMode] = useState(readClosenessMode)
   const [closenessScope, setClosenessScope] = useState(readClosenessScope)
   const [dossier, setDossier] = useState<Dossier | null>(null)
@@ -482,7 +480,7 @@ export function GraphPage({
     () => (data ? buildInvestigation(data, investigationIds, investigationCenter) : null),
     [data, investigationCenter, investigationIds],
   )
-  const investigationActive = investigationMode && Boolean(investigationResult)
+  const investigationActive = Boolean(investigationResult)
   const investigationTargetSet = useMemo(() => new Set(investigationResult?.targets ?? []), [investigationResult])
   const visibleGraph = useMemo(() => {
     if (!data) return null
@@ -1753,10 +1751,10 @@ export function GraphPage({
           </div>
           <div className="graph-actions">
             <div className={`graph-filter-control ${globalFilters.enabled ? 'is-active' : ''}`}>
-              <button className={`graph-relations-toggle ${globalFilters.enabled ? 'is-active' : ''}`} onClick={() => setGlobalFilters((value) => ({ ...value, enabled: !value.enabled }))} aria-pressed={globalFilters.enabled} disabled={investigationMode} title={investigationMode ? 'Filtros pausados durante a investigação' : 'Mostrar apenas relações mútuas ou entre perfis monitorados'}>
+              <button className={`graph-relations-toggle ${globalFilters.enabled ? 'is-active' : ''}`} onClick={() => setGlobalFilters((value) => ({ ...value, enabled: !value.enabled }))} aria-pressed={globalFilters.enabled} disabled={investigationActive} title={investigationActive ? 'Filtros pausados durante a investigação' : 'Mostrar apenas relações mútuas ou entre perfis monitorados'}>
                 <Filter size={14} /> Apenas relações
               </button>
-              <button className={`graph-filter-chevron ${globalFilters.enabled ? 'is-active' : ''}`} onClick={() => setFilterOpen((value) => !value)} aria-expanded={filterOpen} aria-label="Opções do filtro global" title={investigationMode ? 'Filtros pausados durante a investigação' : 'Opções do filtro'} disabled={investigationMode}>
+              <button className={`graph-filter-chevron ${globalFilters.enabled ? 'is-active' : ''}`} onClick={() => setFilterOpen((value) => !value)} aria-expanded={filterOpen} aria-label="Opções do filtro global" title={investigationActive ? 'Filtros pausados durante a investigação' : 'Opções do filtro'} disabled={investigationActive}>
                 <ChevronDown size={14} />
               </button>
               {filterOpen && (
@@ -1789,8 +1787,8 @@ export function GraphPage({
               />
               {query && <button type="button" aria-label="Limpar busca" onClick={() => setQuery('')}><X size={12} /></button>}
             </label>
-            <button className={`button button--outline button--small graph-investigate-toggle ${investigationMode ? 'is-active' : ''}`} onClick={() => { setInvestigationMode((value) => !value); setInvestigationCollapsed(false) }} aria-pressed={investigationMode} title="Investigar as relações entre dois ou mais perfis">
-              <Waypoints size={14} /> Investigar
+            <button className={`button button--outline button--small graph-investigate-toggle ${investigationOpen || investigationActive ? 'is-active' : ''}`} onClick={() => setInvestigationOpen((value) => !value)} aria-expanded={investigationOpen} aria-pressed={investigationActive} title="Mostrar ou ocultar o painel de investigação de relações">
+              <Waypoints size={14} /> Investigar <ChevronDown size={13} className={`graph-investigate-chevron ${investigationOpen ? 'is-open' : ''}`} />
             </button>
             <button className={`button button--outline button--small graph-closeness-toggle ${closenessMode ? 'is-active' : ''}`} onClick={() => setClosenessMode((value) => !value)} aria-pressed={closenessMode} title="Ver um mapa de calor e o ranking de proximidade das pessoas">
               <Flame size={14} /> Proximidade
@@ -1870,18 +1868,12 @@ export function GraphPage({
               )}
             </aside>
           )}
-          {investigationMode && (
+          {investigationOpen && (
             <aside className="investigation-panel">
               <div className="investigation-panel__head">
                 <div>
                   <strong>Investigar relações</strong>
                   <span>{investigationIds.length} {investigationIds.length === 1 ? 'perfil selecionado' : 'perfis selecionados'}</span>
-                </div>
-                <div className="investigation-panel__actions">
-                  <button className="icon-button" aria-label={investigationCollapsed ? 'Expandir investigação' : 'Minimizar investigação'} onClick={() => setInvestigationCollapsed((value) => !value)}>
-                    {investigationCollapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
-                  </button>
-                  <button className="icon-button" aria-label="Fechar investigação" onClick={() => setInvestigationMode(false)}><X size={14} /></button>
                 </div>
               </div>
 
@@ -1897,15 +1889,7 @@ export function GraphPage({
                 </div>
               )}
 
-              {investigationCollapsed ? (
-                <p className="investigation-collapsed-summary">
-                  {investigationResult
-                    ? `${investigationResult.nodes.filter((node) => node.kind === 'connection').length} conexões · ${investigationResult.edges.length} relações no recorte`
-                    : 'Selecione pelo menos 2 perfis para investigar.'}
-                </p>
-              ) : (
-                <>
-                  {investigationIds.length > 2 && (
+              {investigationIds.length > 2 && (
                 <label className="investigation-mode">
                   <span>Analisar</span>
                   <select
@@ -2002,11 +1986,15 @@ export function GraphPage({
               )}
 
               <div className="investigation-footer">
-                <button className="text-button" onClick={() => { setInvestigationIds([]); setInvestigationQuery('') }}>Limpar</button>
-                <button className="text-button" onClick={() => setInvestigationMode(false)}>Sair</button>
+                <button className="text-button" onClick={() => { setInvestigationIds([]); setInvestigationQuery(''); setInvestigationAllPairs(false); setInvestigationCenterId('') }}>Limpar</button>
+                <button className="text-button" onClick={() => {
+                  setInvestigationIds([])
+                  setInvestigationQuery('')
+                  setInvestigationOpen(false)
+                  setInvestigationAllPairs(false)
+                  setInvestigationCenterId('')
+                }}>Sair</button>
               </div>
-                </>
-              )}
             </aside>
           )}
           <div className="graph-zoom">

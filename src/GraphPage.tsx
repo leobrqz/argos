@@ -27,9 +27,11 @@ import {
   Search,
   Star,
   StickyNote,
+  ChevronUp,
+  Waypoints,
   X,
 } from 'lucide-react'
-import { loadDossier, loadGraph, saveDossierNotes, type ClosenessTier, type Dossier, type DossierEvent, type GraphData, type GraphNode, type ProfileAccount } from './db'
+import { loadDossier, loadGraph, saveDossierNotes, type ClosenessTier, type Dossier, type DossierEvent, type GraphData, type GraphEdge, type GraphNode, type ProfileAccount } from './db'
 
 type SimNode = GraphNode & SimulationNodeDatum
 type SimLink = SimulationLinkDatum<SimNode> & {
@@ -157,6 +159,95 @@ function eventLabel(event: DossierEvent): string {
       return `Relação mútua com ${account} terminou`
     default:
       return `Mudança de relação com ${account}`
+  }
+}
+
+type InvestigationPair = { source: string; target: string; distance: number | null }
+type InvestigationResult = {
+  nodes: GraphNode[]
+  edges: GraphEdge[]
+  targets: string[]
+  pairs: InvestigationPair[]
+}
+
+function buildInvestigation(data: GraphData, ids: string[], centerId: string | null): InvestigationResult | null {
+  const available = new Set(data.nodes.map((node) => node.id))
+  const targets = ids.filter((id, index) => available.has(id) && ids.indexOf(id) === index)
+  if (targets.length < 2) return null
+  const center = centerId && targets.includes(centerId) ? centerId : null
+  const adjacency = new Map<string, GraphEdge[]>()
+  for (const edge of data.edges) {
+    if (!available.has(edge.source) || !available.has(edge.target)) continue
+    const sourceEdges = adjacency.get(edge.source) ?? []
+    sourceEdges.push(edge)
+    adjacency.set(edge.source, sourceEdges)
+    const targetEdges = adjacency.get(edge.target) ?? []
+    targetEdges.push(edge)
+    adjacency.set(edge.target, targetEdges)
+  }
+  const distances = new Map<string, Map<string, number>>()
+  for (const target of targets) {
+    const distance = new Map<string, number>([[target, 0]])
+    const queue = [target]
+    while (queue.length) {
+      const current = queue.shift() as string
+      const currentDistance = distance.get(current) ?? 0
+      for (const edge of adjacency.get(current) ?? []) {
+        const other = edge.source === current ? edge.target : edge.source
+        if (distance.has(other)) continue
+        distance.set(other, currentDistance + 1)
+        queue.push(other)
+      }
+    }
+    distances.set(target, distance)
+  }
+  const targetPairs: Array<{ source: string; target: string }> = []
+  if (center) {
+    for (const target of targets) {
+      if (target !== center) targetPairs.push({ source: center, target })
+    }
+  } else {
+    for (let first = 0; first < targets.length; first += 1) {
+      for (let second = first + 1; second < targets.length; second += 1) {
+        targetPairs.push({ source: targets[first], target: targets[second] })
+      }
+    }
+  }
+  const activeNodes = new Set(targets)
+  const activeEdges = new Set<string>()
+  const pairs: InvestigationPair[] = []
+  for (const pair of targetPairs) {
+    const source = pair.source
+    const target = pair.target
+    const fromSource = distances.get(source) as Map<string, number>
+    const fromTarget = distances.get(target) as Map<string, number>
+    const shortest = fromSource.get(target)
+    pairs.push({ source, target, distance: shortest ?? null })
+    if (shortest === undefined) continue
+    for (const node of data.nodes) {
+      const a = fromSource.get(node.id)
+      const b = fromTarget.get(node.id)
+      if (a === undefined || b === undefined) continue
+      if (a + b === shortest) activeNodes.add(node.id)
+    }
+    for (const edge of data.edges) {
+      const sourceDistance = fromSource.get(edge.source)
+      const targetDistance = fromTarget.get(edge.target)
+      const reverseSourceDistance = fromSource.get(edge.target)
+      const reverseTargetDistance = fromTarget.get(edge.source)
+      const forward = sourceDistance !== undefined && targetDistance !== undefined && sourceDistance + 1 + targetDistance === shortest
+      const backward = reverseSourceDistance !== undefined && reverseTargetDistance !== undefined && reverseSourceDistance + 1 + reverseTargetDistance === shortest
+      if (!forward && !backward) continue
+      activeNodes.add(edge.source)
+      activeNodes.add(edge.target)
+      activeEdges.add(`${edge.source}\u0000${edge.target}`)
+    }
+  }
+  return {
+    nodes: data.nodes.filter((node) => activeNodes.has(node.id)),
+    edges: data.edges.filter((edge) => activeEdges.has(`${edge.source}\u0000${edge.target}`)),
+    targets,
+    pairs,
   }
 }
 
@@ -338,6 +429,12 @@ export function GraphPage({
   const [nodeFilters, setNodeFilters] = useState<Record<string, NodeVisibility>>(readNodeFilters)
   const [freeMode, setFreeMode] = useState(readFreeMode)
   const [nodeScale, setNodeScale] = useState(readNodeScale)
+  const [investigationMode, setInvestigationMode] = useState(false)
+  const [investigationIds, setInvestigationIds] = useState<string[]>([])
+  const [investigationQuery, setInvestigationQuery] = useState('')
+  const [investigationAllPairs, setInvestigationAllPairs] = useState(false)
+  const [investigationCenterId, setInvestigationCenterId] = useState('')
+  const [investigationCollapsed, setInvestigationCollapsed] = useState(false)
   const [closenessMode, setClosenessMode] = useState(readClosenessMode)
   const [closenessScope, setClosenessScope] = useState(readClosenessScope)
   const [dossier, setDossier] = useState<Dossier | null>(null)
@@ -380,8 +477,32 @@ export function GraphPage({
 
   const favoriteSet = useMemo(() => new Set(favorites), [favorites])
   const hasData = accounts.length > 0 || favorites.length > 0
+  const investigationCenter = investigationAllPairs ? null : (investigationIds.includes(investigationCenterId) ? investigationCenterId : investigationIds[0] ?? null)
+  const investigationResult = useMemo(
+    () => (data ? buildInvestigation(data, investigationIds, investigationCenter) : null),
+    [data, investigationCenter, investigationIds],
+  )
+  const investigationActive = investigationMode && Boolean(investigationResult)
+  const investigationTargetSet = useMemo(() => new Set(investigationResult?.targets ?? []), [investigationResult])
   const visibleGraph = useMemo(() => {
     if (!data) return null
+    if (investigationActive && investigationResult) {
+      const nodes = investigationResult.nodes
+      const edges = investigationResult.edges
+      return {
+        ...data,
+        nodes,
+        edges,
+        stats: {
+          tracked: nodes.filter((node) => node.tracked).length,
+          favorites: nodes.filter((node) => node.favorite).length,
+          connections: nodes.filter((node) => node.kind === 'connection').length,
+          totalConnections: data.stats.totalConnections,
+          edges: edges.length,
+        },
+        truncated: false,
+      }
+    }
     const anchorIds = new Set(data.nodes.filter((node) => node.kind !== 'connection').map((node) => node.id))
     const anchorNeighbors = new Map<string, Set<string>>()
     for (const edge of data.edges) {
@@ -430,9 +551,18 @@ export function GraphPage({
         edges: edges.length,
       },
     }
-  }, [data, globalFilters, nodeFilters])
+  }, [data, globalFilters, investigationActive, investigationResult, nodeFilters])
   const selectedNode = visibleGraph?.nodes.find((node) => node.id === selectedId)
   const selectedFilter = selectedNode ? nodeFilters[selectedNode.id] ?? ALL_VISIBLE : ALL_VISIBLE
+  const investigationAnchors = useMemo(() => data?.nodes.filter((node) => node.kind !== 'connection') ?? [], [data])
+  const investigationSearchResults = useMemo(() => {
+    if (!data) return []
+    const query = investigationQuery.trim().toLowerCase().replace(/^@/, '')
+    if (!query) return []
+    return data.nodes
+      .filter((node) => node.id.includes(query) && !investigationIds.includes(node.id))
+      .slice(0, 8)
+  }, [data, investigationIds, investigationQuery])
   const closenessAnchors = useMemo(() => visibleGraph?.nodes.filter((node) => node.kind !== 'connection') ?? [], [visibleGraph])
   const activeClosenessScope = closenessScope === 'all' || closenessAnchors.some((node) => node.id === closenessScope) ? closenessScope : 'all'
   const closenessRanking = useMemo(() => {
@@ -610,6 +740,40 @@ export function GraphPage({
       }
     }
 
+    if (investigationActive) {
+      const targets = nodes.filter((node) => investigationTargetSet.has(node.id))
+      const radius = Math.min(width, height) * 0.32
+      const centerNode = investigationCenter ? targets.find((node) => node.id === investigationCenter) : undefined
+      if (centerNode && targets.length >= 3) {
+        centerNode.x = centerX
+        centerNode.y = centerY
+        centerNode.vx = 0
+        centerNode.vy = 0
+        centerNode.fx = centerX
+        centerNode.fy = centerY
+        const others = targets.filter((node) => node.id !== centerNode.id)
+        others.forEach((node, index) => {
+          const angle = (index / Math.max(1, others.length)) * Math.PI * 2
+          node.x = centerX + Math.cos(angle) * radius
+          node.y = centerY + Math.sin(angle) * radius
+          node.vx = 0
+          node.vy = 0
+          node.fx = node.x
+          node.fy = node.y
+        })
+      } else {
+        targets.forEach((node, index) => {
+          const angle = (index / Math.max(1, targets.length)) * Math.PI * 2
+          node.x = centerX + Math.cos(angle) * radius
+          node.y = centerY + Math.sin(angle) * radius
+          node.vx = 0
+          node.vy = 0
+          node.fx = node.x
+          node.fy = node.y
+        })
+      }
+    }
+
     const simulation = forceSimulation<SimNode, SimLink>(nodes)
       .force('link', forceLink<SimNode, SimLink>(links)
         .id((node) => node.id)
@@ -654,7 +818,7 @@ export function GraphPage({
       simulation.stop()
       if (simulationRef.current === simulation) simulationRef.current = null
     }
-  }, [freeMode, size, visibleGraph])
+  }, [freeMode, investigationActive, investigationCenter, investigationTargetSet, size, visibleGraph])
 
   function fitToView(redraw = false) {
     const nodes = nodesRef.current
@@ -815,6 +979,10 @@ export function GraphPage({
 
   function updateGlobalOption(patch: Partial<GlobalFilters>) {
     setGlobalFilters((current) => ({ ...current, ...patch, enabled: true }))
+  }
+
+  function toggleInvestigationTarget(id: string) {
+    setInvestigationIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])
   }
 
   function requestDraw() {
@@ -1251,8 +1419,9 @@ export function GraphPage({
         const controlX = (startX + endX) / 2 - uy * curve
         const controlY = (startY + endY) / 2 + ux * curve
         const connectionToConnection = source.kind === 'connection' && target.kind === 'connection'
-        const lineAlpha = focus ? (touchesFocus ? .9 : .06) : connectionToConnection ? .2 : .4
-        const lineWidth = focus && touchesFocus ? 2 : isMutual ? 1.7 : connectionToConnection ? 1 : 1.2
+        const lineAlpha = focus ? (touchesFocus ? .9 : .06) : connectionToConnection ? (investigationActive ? .3 : .2) : (investigationActive ? .72 : .4)
+        const baseLineWidth = focus && touchesFocus ? 2 : isMutual ? 1.7 : connectionToConnection ? 1 : 1.2
+        const lineWidth = investigationActive ? baseLineWidth + 0.35 : baseLineWidth
         context.beginPath()
         context.moveTo(startX, startY)
         context.quadraticCurveTo(controlX, controlY, endX, endY)
@@ -1296,6 +1465,8 @@ export function GraphPage({
         const isAnchor = node.kind !== 'connection'
         const closenessScore = closenessScoreFor(node)
         const proximityScore = isAnchor ? (anchorProximity.get(node.id) ?? 0) : closenessScore
+        const investigated = investigationActive && investigationTargetSet.has(node.id)
+        const isInvestigationCenter = investigated && investigationCenter === node.id
         const closenessAlpha = closenessMode && !isAnchor ? (selected || hovered ? 1 : 0.62 + (closenessScore / 100) * 0.38) : 1
         context.globalAlpha = (dimmed ? .16 : 1) * closenessAlpha
 
@@ -1358,6 +1529,23 @@ export function GraphPage({
             context.stroke()
           }
         }
+        if (investigated) {
+          const ringDistance = closenessMode && proximityScore > 10 ? 9 : 6
+          context.beginPath()
+          context.arc(x, y, radius + ringDistance, 0, Math.PI * 2)
+          context.strokeStyle = '#8a6428'
+          context.lineWidth = isInvestigationCenter ? 2.4 : 1.6
+          context.setLineDash(isInvestigationCenter ? [] : [3, 3])
+          context.stroke()
+          context.setLineDash([])
+          if (isInvestigationCenter) {
+            context.beginPath()
+            context.arc(x, y, radius + ringDistance + 3.5, 0, Math.PI * 2)
+            context.strokeStyle = 'rgba(138, 100, 40, .4)'
+            context.lineWidth = 1
+            context.stroke()
+          }
+        }
         if (selected) {
           context.beginPath()
           context.arc(x, y, radius + 4.5, 0, Math.PI * 2)
@@ -1386,7 +1574,7 @@ export function GraphPage({
           drawStar(context, badgeX, badgeY, 3.5 * labelScale * badgeScale, 1.6 * labelScale * badgeScale, '#ffffff')
         }
 
-        const showLabel = isAnchor || hovered || selected || queryMatch
+        const showLabel = isAnchor || hovered || selected || queryMatch || investigated
         if (showLabel) {
           context.font = `${isAnchor ? '600' : '500'} ${(isAnchor ? 11 : 10) * labelScale}px 'DM Sans Variable', system-ui, sans-serif`
           const text = `@${node.id}`
@@ -1412,7 +1600,7 @@ export function GraphPage({
     }
     drawRef.current = draw
     draw()
-  }, [activeClosenessScope, anchorProximity, closenessMode, freeMode, hoverRef, nodeScale, query, selectedId, size])
+  }, [activeClosenessScope, anchorProximity, closenessMode, freeMode, hoverRef, investigationActive, investigationCenter, investigationTargetSet, nodeScale, query, selectedId, size])
 
   useEffect(() => {
     if (!filterOpen) return
@@ -1446,6 +1634,14 @@ export function GraphPage({
     if (!selectedId) return
     panelRef.current?.scrollTo({ top: 0 })
   }, [selectedId])
+
+  useEffect(() => {
+    if (!data) return
+    setInvestigationIds((current) => {
+      const next = current.filter((id) => data.nodes.some((node) => node.id === id))
+      return next.length === current.length ? current : next
+    })
+  }, [data])
 
   useEffect(() => {
     if (!selectedId) {
@@ -1553,14 +1749,14 @@ export function GraphPage({
         <header className="graph-head">
           <div>
             <h2>Mapa de relações</h2>
-            <p>{visibleGraph ? `${plural(visibleGraph.stats.tracked, 'monitorado', 'monitorados')} · ${plural(visibleGraph.stats.favorites, 'favorito', 'favoritos')} · ${plural(visibleGraph.stats.connections, 'conexão', 'conexões')} · ${plural(visibleGraph.stats.edges, 'relação', 'relações')}${globalFilters.enabled ? ' · apenas relações' : ''}` : 'Montando o mapa…'}</p>
+            <p>{visibleGraph ? `${plural(visibleGraph.stats.tracked, 'monitorado', 'monitorados')} · ${plural(visibleGraph.stats.favorites, 'favorito', 'favoritos')} · ${plural(visibleGraph.stats.connections, 'conexão', 'conexões')} · ${plural(visibleGraph.stats.edges, 'relação', 'relações')}${investigationActive ? ' · investigação' : globalFilters.enabled ? ' · apenas relações' : ''}` : 'Montando o mapa…'}</p>
           </div>
           <div className="graph-actions">
             <div className={`graph-filter-control ${globalFilters.enabled ? 'is-active' : ''}`}>
-              <button className={`graph-relations-toggle ${globalFilters.enabled ? 'is-active' : ''}`} onClick={() => setGlobalFilters((value) => ({ ...value, enabled: !value.enabled }))} aria-pressed={globalFilters.enabled} title="Mostrar apenas relações mútuas ou entre perfis monitorados">
+              <button className={`graph-relations-toggle ${globalFilters.enabled ? 'is-active' : ''}`} onClick={() => setGlobalFilters((value) => ({ ...value, enabled: !value.enabled }))} aria-pressed={globalFilters.enabled} disabled={investigationMode} title={investigationMode ? 'Filtros pausados durante a investigação' : 'Mostrar apenas relações mútuas ou entre perfis monitorados'}>
                 <Filter size={14} /> Apenas relações
               </button>
-              <button className={`graph-filter-chevron ${globalFilters.enabled ? 'is-active' : ''}`} onClick={() => setFilterOpen((value) => !value)} aria-expanded={filterOpen} aria-label="Opções do filtro global" title="Opções do filtro">
+              <button className={`graph-filter-chevron ${globalFilters.enabled ? 'is-active' : ''}`} onClick={() => setFilterOpen((value) => !value)} aria-expanded={filterOpen} aria-label="Opções do filtro global" title={investigationMode ? 'Filtros pausados durante a investigação' : 'Opções do filtro'} disabled={investigationMode}>
                 <ChevronDown size={14} />
               </button>
               {filterOpen && (
@@ -1593,6 +1789,9 @@ export function GraphPage({
               />
               {query && <button type="button" aria-label="Limpar busca" onClick={() => setQuery('')}><X size={12} /></button>}
             </label>
+            <button className={`button button--outline button--small graph-investigate-toggle ${investigationMode ? 'is-active' : ''}`} onClick={() => { setInvestigationMode((value) => !value); setInvestigationCollapsed(false) }} aria-pressed={investigationMode} title="Investigar as relações entre dois ou mais perfis">
+              <Waypoints size={14} /> Investigar
+            </button>
             <button className={`button button--outline button--small graph-closeness-toggle ${closenessMode ? 'is-active' : ''}`} onClick={() => setClosenessMode((value) => !value)} aria-pressed={closenessMode} title="Ver um mapa de calor e o ranking de proximidade das pessoas">
               <Flame size={14} /> Proximidade
             </button>
@@ -1671,13 +1870,152 @@ export function GraphPage({
               )}
             </aside>
           )}
+          {investigationMode && (
+            <aside className="investigation-panel">
+              <div className="investigation-panel__head">
+                <div>
+                  <strong>Investigar relações</strong>
+                  <span>{investigationIds.length} {investigationIds.length === 1 ? 'perfil selecionado' : 'perfis selecionados'}</span>
+                </div>
+                <div className="investigation-panel__actions">
+                  <button className="icon-button" aria-label={investigationCollapsed ? 'Expandir investigação' : 'Minimizar investigação'} onClick={() => setInvestigationCollapsed((value) => !value)}>
+                    {investigationCollapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+                  </button>
+                  <button className="icon-button" aria-label="Fechar investigação" onClick={() => setInvestigationMode(false)}><X size={14} /></button>
+                </div>
+              </div>
+
+              {investigationIds.length > 0 && (
+                <div className="investigation-targets">
+                  {investigationIds.map((id) => (
+                    <button type="button" className="investigation-chip" key={id} onClick={() => toggleInvestigationTarget(id)} title={`Remover @${id}`}>
+                      @{id}
+                      {!investigationAllPairs && investigationIds.length > 2 && investigationCenter === id && <span className="investigation-chip__center">centro</span>}
+                      <X size={11} />
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {investigationCollapsed ? (
+                <p className="investigation-collapsed-summary">
+                  {investigationResult
+                    ? `${investigationResult.nodes.filter((node) => node.kind === 'connection').length} conexões · ${investigationResult.edges.length} relações no recorte`
+                    : 'Selecione pelo menos 2 perfis para investigar.'}
+                </p>
+              ) : (
+                <>
+                  {investigationIds.length > 2 && (
+                <label className="investigation-mode">
+                  <span>Analisar</span>
+                  <select
+                    value={investigationAllPairs ? 'all' : (investigationCenter ?? investigationIds[0] ?? '')}
+                    onChange={(event) => {
+                      if (event.target.value === 'all') {
+                        setInvestigationAllPairs(true)
+                      } else {
+                        setInvestigationAllPairs(false)
+                        setInvestigationCenterId(event.target.value)
+                      }
+                    }}
+                    aria-label="Modo de investigação"
+                  >
+                    <option value="all">Todos os pares entre si</option>
+                    {investigationIds.map((id) => <option key={id} value={id}>A partir de @{id}</option>)}
+                  </select>
+                </label>
+              )}
+
+              <div className="investigation-quick">
+                <span>Perfis monitorados</span>
+                <div>
+                  {investigationAnchors.map((anchor) => (
+                    <button
+                      key={anchor.id}
+                      type="button"
+                      className={`investigation-anchor ${investigationIds.includes(anchor.id) ? 'is-active' : ''}`}
+                      onClick={() => toggleInvestigationTarget(anchor.id)}
+                      aria-pressed={investigationIds.includes(anchor.id)}
+                    >
+                      @{anchor.id}
+                      {anchor.private && <Lock size={10} />}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="investigation-search">
+                <Search size={13} />
+                <input
+                  value={investigationQuery}
+                  onChange={(event) => setInvestigationQuery(event.target.value)}
+                  placeholder="Buscar qualquer perfil do grafo…"
+                  aria-label="Buscar perfil para investigar"
+                />
+                {investigationQuery && <button type="button" aria-label="Limpar busca" onClick={() => setInvestigationQuery('')}><X size={11} /></button>}
+                {investigationSearchResults.length > 0 && (
+                  <div className="investigation-results">
+                    {investigationSearchResults.map((node) => (
+                      <button
+                        key={node.id}
+                        type="button"
+                        onClick={() => {
+                          toggleInvestigationTarget(node.id)
+                          setInvestigationQuery('')
+                        }}
+                      >
+                        <span>@{node.id}</span>
+                        <small>{node.kind === 'tracked' ? 'monitorado' : node.kind === 'favorite' ? 'favorito' : 'conexão'}</small>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {investigationResult ? (
+                <div className="investigation-summary">
+                  <strong>
+                    {investigationResult.nodes.filter((node) => node.kind === 'connection').length} conexões no recorte · {investigationResult.edges.length} relações
+                  </strong>
+                  <div className="investigation-pairs">
+                    {investigationResult.pairs.map((pair) => (
+                      <span key={`${pair.source}-${pair.target}`}>
+                        @{pair.source} ↔ @{pair.target}: <em>{pair.distance === null ? 'sem caminho' : `${pair.distance} ${pair.distance === 1 ? 'passo' : 'passos'}`}</em>
+                      </span>
+                    ))}
+                  </div>
+                  <small>
+                    {investigationAllPairs
+                      ? 'Todos os pares entre os perfis selecionados entram no recorte.'
+                      : `Somente os caminhos de @${investigationCenter} para os outros perfis entram no recorte.`}
+                  </small>
+                  <small>
+                    {freeMode
+                      ? 'Arrasto livre: as posições salvas foram preservadas.'
+                      : 'O grafo está reorganizado para destacar os caminhos.'}
+                  </small>
+                </div>
+              ) : (
+                <p className="investigation-hint">
+                  Escolha pelo menos 2 perfis para isolar o subgrafo com os menores caminhos entre eles.
+                </p>
+              )}
+
+              <div className="investigation-footer">
+                <button className="text-button" onClick={() => { setInvestigationIds([]); setInvestigationQuery('') }}>Limpar</button>
+                <button className="text-button" onClick={() => setInvestigationMode(false)}>Sair</button>
+              </div>
+                </>
+              )}
+            </aside>
+          )}
           <div className="graph-zoom">
             <button aria-label="Aproximar" onClick={() => zoomAt(size.width / 2, size.height / 2, 1.22)}><Plus size={14} /></button>
             <button aria-label="Afastar" onClick={() => zoomAt(size.width / 2, size.height / 2, 0.82)}><Minus size={14} /></button>
           </div>
-          {data?.truncated && (
+          {visibleGraph?.truncated && (
             <div className="graph-truncated">
-              Mostrando {data.stats.connections} de {data.stats.totalConnections} conexões. O mapa prioriza quem conecta mais perfis monitorados.
+              Mostrando {visibleGraph.stats.connections} de {visibleGraph.stats.totalConnections} conexões. O mapa prioriza quem conecta mais perfis monitorados.
             </div>
           )}
           {loading && <div className={`graph-status ${data ? 'is-compact' : ''}`}><span className="spinner spinner--dark" />{data ? 'Atualizando relações…' : 'Montando o mapa…'}</div>}

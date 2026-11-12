@@ -59,6 +59,8 @@ O modo **Arrasto livre** mantém a física apenas durante o arrasto: ao puxar um
 
 O botão **Proximidade** liga um mapa de calor com o ranking das pessoas mais próximas. A nota de 0 a 100 combina **mútuos**, **alcance entre perfis acompanhados**, **pontes** (incluindo bônus para pontes críticas), **longevidade/consistência** e **presença recente**. Você pode ver a rede inteira ou escolher um perfil para ranquear só quem se conecta a ele; tamanho e cor dos pontos indicam a proximidade, e o contorno mantém o tipo de relação. Os perfis acompanhados também recebem um anel de centralidade, que fica maior e mais forte conforme a proximidade — e o perfil escolhido como escopo fica no anel máximo.
 
+O modo **Investigar** permite escolher dois ou mais perfis e isolar o subgrafo com os menores caminhos entre eles. Há dois recortes: **a partir de um perfil central** (X com Y e X com Z, sem exigir Y com Z) ou **todos os pares entre si**. O painel mostra os passos de cada par e o grafo se reorganiza para destacar os caminhos — no Arrasto livre, as posições salvas são preservadas. Os filtros de relação ficam pausados durante a investigação.
+
 Clicar em qualquer nó abre o **dossiê**: nota de proximidade com a composição, primeira e última vez visto, verificações em que apareceu, primeiro mútuo, relações com cada perfil monitorado, informação de ponte, linha do tempo de mudanças e **notas/tags locais**. As notas entram no backup.
 
 Favoritos podem ser marcados com a estrela na visualização das listas. Eles aparecem na seção **Favoritos** de Perfis e viram nós do grafo mesmo antes de terem uma verificação própria.

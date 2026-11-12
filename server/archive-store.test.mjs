@@ -216,4 +216,42 @@ describe('local archive store', () => {
 
     expect(after).toEqual(before)
   })
+
+  it('adds a private profile manually and clears the flag after a successful scan', () => {
+    expect(store.addManualProfile('@Private.One')).toMatchObject({ handle: 'private.one', manual: true, private: true })
+    const data = store.loadAccountData()
+    expect(data.accounts).toEqual([expect.objectContaining({ handle: 'private.one', manual: true, private: true })])
+
+    let graph = store.getGraph()
+    expect(graph.nodes.find((node) => node.id === 'private.one')).toMatchObject({
+      kind: 'tracked',
+      tracked: true,
+      manual: true,
+      private: true,
+      hasData: false,
+    })
+    expect(store.getDossier('private.one')).toMatchObject({
+      isAnchor: true,
+      tracked: true,
+      manual: true,
+      private: true,
+      hasData: false,
+    })
+    expect(store.createBackup().manualProfiles).toEqual([
+      expect.objectContaining({ handle: 'private.one', private: true }),
+    ])
+
+    store.saveSnapshot('private.one', { followers: ['ana'], following: ['bia'], sourceFiles: ['varredura ao vivo'] })
+    expect(store.loadAccountData().accounts.find((account) => account.handle === 'private.one')).toMatchObject({
+      manual: false,
+      private: false,
+    })
+    graph = store.getGraph()
+    expect(graph.nodes.find((node) => node.id === 'private.one')).toMatchObject({
+      tracked: true,
+      manual: false,
+      private: false,
+      hasData: true,
+    })
+  })
 })

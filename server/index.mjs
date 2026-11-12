@@ -228,6 +228,17 @@ app.post('/api/archive/snapshots', (request, response) => {
   }
 })
 
+app.post('/api/archive/manual-profiles', (request, response) => {
+  try {
+    const profile = archive.addManualProfile(request.body?.handle, request.body?.private !== false)
+    return response.status(201).json(profile)
+  } catch (error) {
+    return response.status(400).json({
+      error: { code: 'invalid_manual_profile', message: error instanceof Error ? error.message : 'Não consegui adicionar este perfil.' },
+    })
+  }
+})
+
 app.post('/api/archive/restore', (request, response) => {
   try {
     const restored = archive.restoreBackup(request.body)

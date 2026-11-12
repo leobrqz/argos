@@ -91,6 +91,11 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       handle TEXT PRIMARY KEY,
       archived_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS manual_profiles (
+      handle TEXT PRIMARY KEY,
+      private INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS notes (
       handle TEXT PRIMARY KEY,
       note TEXT NOT NULL DEFAULT '',
@@ -132,6 +137,12 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     INSERT INTO notes (handle, note, tags, updated_at) VALUES (?, ?, ?, ?)
     ON CONFLICT(handle) DO UPDATE SET note = excluded.note, tags = excluded.tags, updated_at = excluded.updated_at
   `)
+  const selectManualProfiles = db.prepare('SELECT handle, private, created_at FROM manual_profiles ORDER BY created_at ASC')
+  const upsertManualProfile = db.prepare(`
+    INSERT INTO manual_profiles (handle, private, created_at) VALUES (?, ?, ?)
+    ON CONFLICT(handle) DO UPDATE SET private = excluded.private
+  `)
+  const deleteManualProfile = db.prepare('DELETE FROM manual_profiles WHERE handle = ?')
   const edgeCache = new Map()
   let graphCache = null
   let historyCache = null
@@ -144,8 +155,20 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
   }
 
   function loadAccountData() {
-    const accounts = db.prepare('SELECT handle, created_at FROM accounts ORDER BY created_at ASC').all()
-      .map((row) => ({ handle: row.handle, createdAt: Number(row.created_at) }))
+    const accounts = db.prepare(`
+      SELECT a.handle, a.created_at,
+        CASE WHEN m.handle IS NULL THEN 0 ELSE 1 END AS manual,
+        COALESCE(m.private, 0) AS private
+      FROM accounts a
+      LEFT JOIN manual_profiles m ON m.handle = a.handle
+      ORDER BY a.created_at ASC
+    `).all()
+      .map((row) => ({
+        handle: row.handle,
+        createdAt: Number(row.created_at),
+        manual: Boolean(row.manual),
+        private: Boolean(row.private),
+      }))
     const snapshots = db.prepare('SELECT * FROM snapshots ORDER BY captured_at DESC').all().map(rowToSnapshot)
     return { accounts, snapshots }
   }
@@ -192,6 +215,17 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     if (handle) deleteArchived.run(handle)
     invalidateCaches()
     return loadArchived()
+  }
+
+  function addManualProfile(handleInput, makePrivate = true) {
+    const handle = normalizeHandle(handleInput)
+    if (!handle) throw new Error('Digite um @ válido para adicionar o perfil.')
+    const now = Date.now()
+    insertAccount.run(handle, now)
+    deleteArchived.run(handle)
+    upsertManualProfile.run(handle, makePrivate ? 1 : 0, now)
+    invalidateCaches()
+    return { handle, manual: true, private: Boolean(makePrivate) }
   }
 
   function snapshotListsCached(snapshotKey) {
@@ -322,7 +356,8 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       if (!latest.has(row.account_handle)) latest.set(row.account_handle, row)
     }
     const favorites = new Set(loadFavorites().filter((handle) => !archived.has(handle)))
-    const fingerprint = `${[...latest.entries()].map(([handle, row]) => `${handle}:${row.snapshot_key}`).sort().join('|')}#${[...favorites].sort().join(',')}#${[...archived].sort().join(',')}`
+    const manualProfiles = new Map(selectManualProfiles.all().map((row) => [row.handle, Boolean(row.private)]))
+    const fingerprint = `${[...latest.entries()].map(([handle, row]) => `${handle}:${row.snapshot_key}`).sort().join('|')}#${[...favorites].sort().join(',')}#${[...archived].sort().join(',')}#${[...manualProfiles.entries()].map(([handle, isPrivate]) => `${handle}:${isPrivate ? 1 : 0}`).sort().join(',')}`
     if (graphCache?.fingerprint === fingerprint && Date.now() - graphCache.cachedAt < 60 * 60 * 1000) return graphCache.value
 
     const nodes = new Map()
@@ -332,17 +367,22 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       if (node) return node
       const snapshot = latest.get(handle)
       const favorite = favorites.has(handle)
+      const isManual = manualProfiles.has(handle)
+      const hasData = Boolean(snapshot)
       node = {
         id: handle,
-        tracked: Boolean(snapshot),
+        tracked: hasData || isManual,
         favorite,
-        kind: snapshot ? 'tracked' : favorite ? 'favorite' : 'connection',
+        kind: hasData || isManual ? 'tracked' : favorite ? 'favorite' : 'connection',
         followersCount: snapshot ? Number(snapshot.followers_count) : null,
         followingCount: snapshot ? Number(snapshot.following_count) : null,
         capturedAt: snapshot ? Number(snapshot.captured_at) : null,
         snapshotCount: snapshotCounts.get(handle) ?? 0,
         groupId: handle,
         degree: 0,
+        manual: isManual,
+        private: isManual ? manualProfiles.get(handle) : false,
+        hasData,
       }
       nodes.set(handle, node)
       return node
@@ -362,6 +402,9 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       for (const handle of lists.followers) addEdge(handle, account)
     }
     for (const handle of favorites) ensureNode(handle)
+    for (const handle of manualProfiles.keys()) {
+      if (!archived.has(handle)) ensureNode(handle)
+    }
 
     const groupCounts = new Map()
     const bumpGroup = (connection, anchor) => {
@@ -727,8 +770,11 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       handle,
       kind: node?.kind ?? (favorites.has(handle) ? 'favorite' : latest.has(handle) ? 'tracked' : 'connection'),
       isAnchor,
-      tracked: Boolean(latest.has(handle)),
+      tracked: Boolean(latest.has(handle) || node?.tracked),
       favorite: favorites.has(handle),
+      manual: Boolean(node?.manual),
+      private: Boolean(node?.private),
+      hasData: Boolean(node?.hasData ?? latest.has(handle)),
       followersCount: node?.followersCount ?? null,
       followingCount: node?.followingCount ?? null,
       capturedAt: node?.capturedAt ?? null,
@@ -782,6 +828,7 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
         snapshot.limitedByInstagram ? 1 : 0,
       )
       insertList.run(snapshotKey, JSON.stringify(followers), JSON.stringify(following))
+      deleteManualProfile.run(handle)
       db.exec('COMMIT')
     } catch (error) {
       db.exec('ROLLBACK')
@@ -799,6 +846,8 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     const lists = db.prepare('SELECT * FROM lists').all().map(rowToList)
     const notes = db.prepare('SELECT handle, note, tags, updated_at FROM notes ORDER BY handle ASC').all()
       .map((row) => ({ handle: row.handle, note: row.note, tags: parseJson(row.tags, []), updatedAt: Number(row.updated_at) }))
+    const manualProfiles = selectManualProfiles.all()
+      .map((row) => ({ handle: row.handle, private: Boolean(row.private), createdAt: Number(row.created_at) }))
     return {
       format: BACKUP_FORMAT,
       version: 1,
@@ -809,6 +858,7 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       favorites: loadFavorites(),
       archived: loadArchived(),
       notes,
+      manualProfiles,
     }
   }
 
@@ -923,6 +973,16 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
           upsertNotes.run(handle, note, JSON.stringify(tags), Number(entry.updatedAt) || Date.now())
         }
       }
+      if (Array.isArray(backup.manualProfiles)) {
+        for (const entry of backup.manualProfiles) {
+          if (!entry || typeof entry.handle !== 'string') continue
+          const handle = normalizeHandle(entry.handle)
+          if (!handle) continue
+          const createdAt = Number(entry.createdAt) || Date.now()
+          if (!selectAccount.get(handle)) insertAccount.run(handle, createdAt)
+          upsertManualProfile.run(handle, entry.private === false ? 0 : 1, createdAt)
+        }
+      }
       db.exec('COMMIT')
     } catch (error) {
       db.exec('ROLLBACK')
@@ -942,6 +1002,7 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       db.prepare('DELETE FROM snapshots WHERE account_handle = ?').run(handle)
       const result = db.prepare('DELETE FROM accounts WHERE handle = ?').run(handle)
       deleteArchived.run(handle)
+      deleteManualProfile.run(handle)
       db.exec('COMMIT')
       invalidateCaches()
       return Number(result.changes) > 0
@@ -964,6 +1025,7 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     loadArchived,
     archiveProfile,
     unarchiveProfile,
+    addManualProfile,
     getGraph,
     getDossier,
     saveNotes,

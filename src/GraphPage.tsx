@@ -17,6 +17,7 @@ import {
   Filter,
   Flame,
   GitBranch,
+  Lock,
   Maximize2,
   Minus,
   Move,
@@ -503,7 +504,7 @@ export function GraphPage({
         setLoading(false)
       })
     return () => { cancelled = true }
-  }, [archived, favorites, reloadKey, snapshots])
+  }, [accounts, archived, favorites, reloadKey, snapshots])
 
   useEffect(() => {
     if (!wrapperRef.current) return
@@ -1692,13 +1693,25 @@ export function GraphPage({
                 <span className="graph-panel__avatar">{selectedNode.id.slice(0, 1).toUpperCase()}</span>
                 <div>
                   <strong>@{selectedNode.id}</strong>
-                  <span>{selectedNode.kind === 'tracked' ? 'Perfil monitorado' : selectedNode.kind === 'favorite' ? 'Favorito' : 'Conexão'}</span>
+                  <span>
+                    {selectedNode.kind === 'tracked' ? 'Perfil monitorado' : selectedNode.kind === 'favorite' ? 'Favorito' : 'Conexão'}
+                    {selectedNode.private && <span className="graph-private-badge"><Lock size={10} /> privado</span>}
+                  </span>
                 </div>
                 <button className="icon-button" aria-label="Fechar detalhes" onClick={() => setSelectedId('')}><X size={15} /></button>
               </div>
 
               {dossierLoading && <div className="dossier-loading"><span className="spinner spinner--dark" /> Carregando dossiê…</div>}
               {dossierError && <p className="graph-panel__note dossier-error">{dossierError}</p>}
+              {(selectedNode.private || dossier?.private) && (
+                <div className="dossier-private">
+                  <Lock size={14} />
+                  <div>
+                    <strong>Perfil privado</strong>
+                    <span>{dossier?.hasData ? 'Perfil privado; os dados salvos podem estar desatualizados e novas verificações podem falhar.' : 'Adicionado manualmente; seguidores e seguindo não foram importados. Ele aparece como ponto de referência no grafo.'}</span>
+                  </div>
+                </div>
+              )}
 
               {dossier && dossier.handle === selectedNode.id ? (
                 <>
@@ -1733,8 +1746,8 @@ export function GraphPage({
                   {dossier.isAnchor ? (
                     <>
                       <div className="graph-panel__metrics">
-                        <span><small>Seguidores</small><strong>{dossier.followersCount ?? 0}</strong></span>
-                        <span><small>Seguindo</small><strong>{dossier.followingCount ?? 0}</strong></span>
+                        <span><small>Seguidores</small><strong>{dossier.hasData ? (dossier.followersCount ?? 0) : '—'}</strong></span>
+                        <span><small>Seguindo</small><strong>{dossier.hasData ? (dossier.followingCount ?? 0) : '—'}</strong></span>
                       </div>
                       {dossier.closest.length > 0 && (
                         <section className="dossier-section">
@@ -1838,8 +1851,8 @@ export function GraphPage({
                 <>
                   {selectedNode.tracked ? (
                     <div className="graph-panel__metrics">
-                      <span><small>Seguidores</small><strong>{selectedNode.followersCount ?? 0}</strong></span>
-                      <span><small>Seguindo</small><strong>{selectedNode.followingCount ?? 0}</strong></span>
+                      <span><small>Seguidores</small><strong>{selectedNode.hasData ? (selectedNode.followersCount ?? 0) : '—'}</strong></span>
+                      <span><small>Seguindo</small><strong>{selectedNode.hasData ? (selectedNode.followingCount ?? 0) : '—'}</strong></span>
                     </div>
                   ) : (
                     <p className="graph-panel__note">{selectedNode.kind === 'favorite' ? 'Favorito ainda sem verificação própria.' : 'Conexão encontrada nas listas salvas.'}</p>

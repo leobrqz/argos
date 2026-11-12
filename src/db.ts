@@ -5,6 +5,8 @@ import type { ParsedRelationships } from './relationships'
 export type ProfileAccount = {
   handle: string
   createdAt: number
+  manual?: boolean
+  private?: boolean
 }
 
 export type Snapshot = {
@@ -34,6 +36,7 @@ export type ArchiveBackup = {
   favorites?: string[]
   archived?: string[]
   notes?: Array<{ handle: string; note: string; tags: string[]; updatedAt: number }>
+  manualProfiles?: Array<{ handle: string; private: boolean; createdAt: number }>
 }
 
 export type GraphNodeKind = 'tracked' | 'favorite' | 'connection'
@@ -88,6 +91,9 @@ export type GraphNode = {
   snapshotCount: number
   groupId: string
   degree: number
+  manual?: boolean
+  private?: boolean
+  hasData?: boolean
   closeness?: GraphCloseness | null
 }
 
@@ -121,6 +127,9 @@ export type Dossier = {
   isAnchor: boolean
   tracked: boolean
   favorite: boolean
+  manual: boolean
+  private: boolean
+  hasData: boolean
   followersCount: number | null
   followingCount: number | null
   capturedAt: number | null
@@ -248,6 +257,13 @@ export async function saveSnapshot(handleInput: string, data: ParsedRelationship
     method: 'POST',
     body: JSON.stringify({ handle: handleInput, ...data }),
   }, 60000)
+}
+
+export async function addManualProfile(handle: string, makePrivate = true): Promise<{ handle: string; manual: boolean; private: boolean }> {
+  return apiRequest<{ handle: string; manual: boolean; private: boolean }>('/api/archive/manual-profiles', {
+    method: 'POST',
+    body: JSON.stringify({ handle, private: makePrivate }),
+  }, 20000)
 }
 
 export async function createBackup(): Promise<ArchiveBackup> {

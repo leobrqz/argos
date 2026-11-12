@@ -17,6 +17,7 @@ import {
   History,
   Info,
   KeyRound,
+  Lock,
   Network,
   PlugZap,
   Plus,
@@ -38,6 +39,7 @@ import {
   removeAccount,
   restoreBackup,
   saveSnapshot,
+  addManualProfile,
   loadSnapshotLists,
   addFavorite,
   removeFavorite,
@@ -321,6 +323,7 @@ function ScanDialog({
   initialHandle,
   onClose,
   onScan,
+  onAddManual,
   scanning,
   error,
   progress,
@@ -331,6 +334,7 @@ function ScanDialog({
   initialHandle: string
   onClose: () => void
   onScan: (handle: string, limit: number) => void
+  onAddManual: (handle: string) => void
   scanning: boolean
   error: string
   progress: ScanProgress
@@ -375,6 +379,11 @@ function ScanDialog({
               <span>Perfis com mais conexões que o limite serão registrados parcialmente.</span>
             </div>
           </div>
+          {normalized && !scanning && !error && (
+            <button type="button" className="text-button scan-manual-link" onClick={() => onAddManual(normalized)}>
+              <Lock size={13} /> É um perfil privado? Adicionar sem verificar
+            </button>
+          )}
           {!connection.connected && (
             <div className="session-callout">
               <span className="session-callout__icon"><WifiOff size={16} /></span>
@@ -394,6 +403,16 @@ function ScanDialog({
             </div>
           )}
           {error && <div className="inline-error" role="alert"><Info size={15} />{error}</div>}
+          {error && normalized && !scanning && (
+            <div className="manual-profile-callout">
+              <span className="manual-profile-callout__icon"><Lock size={16} /></span>
+              <div>
+                <strong>Perfil privado ou inacessível?</strong>
+                <p>Adicione @{normalized} sem importar seguidores e seguindo. Ele fica nos perfis acompanhados e no grafo com um aviso de perfil privado.</p>
+              </div>
+              <button className="button button--outline button--small" onClick={() => onAddManual(normalized)}><Plus size={14} /> Adicionar mesmo assim</button>
+            </div>
+          )}
           <details className="inline-help">
             <summary><CircleHelp size={15} /> Como a verificação funciona?</summary>
             <p>O Argos abre o perfil em um navegador local, usando a sessão do Instagram do seu Firefox. Ele pagina as listas de seguidores e seguindo, salva tudo neste computador e compara com a verificação anterior. Nada é publicado e nenhuma ação é feita no perfil.</p>
@@ -570,6 +589,7 @@ function DataDialog({
 function Overview({
   latest,
   previous,
+  account,
   latestLists,
   previousLists,
   onGoToHistory,
@@ -579,6 +599,7 @@ function Overview({
 }: {
   latest: Snapshot | undefined
   previous: Snapshot | undefined
+  account?: ProfileAccount
   latestLists: SnapshotLists | undefined
   previousLists: SnapshotLists | undefined
   onGoToHistory: () => void
@@ -586,11 +607,34 @@ function Overview({
   connection: ConnectionStatus
   onOpenConnection: () => void
 }) {
-  if (!latest) return <EmptyWorkspace onScan={onScan} connection={connection} onOpenConnection={onOpenConnection} />
+  const privateCallout = account?.private ? (
+    <div className="private-profile-callout">
+      <span className="private-profile-callout__icon"><Lock size={17} /></span>
+      <div>
+        <strong>Perfil privado</strong>
+        <p>{latest ? 'Os dados salvos podem estar desatualizados; novas verificações podem falhar enquanto a conta continuar privada.' : 'Adicionado manualmente. Seguidores e seguindo não foram importados; ele aparece no grafo como ponto de referência e fica salvo nos perfis acompanhados.'}</p>
+      </div>
+    </div>
+  ) : null
+  if (!latest) {
+    return (
+      <div className="overview-page">
+        {privateCallout}
+        <EmptyWorkspace
+          onScan={onScan}
+          connection={connection}
+          onOpenConnection={onOpenConnection}
+          title={account?.private ? 'Perfil privado sem dados' : undefined}
+          description={account?.private ? 'O @ já está nos perfis acompanhados e no grafo. Se a conta liberar acesso, faça uma verificação para importar seguidores e seguindo.' : undefined}
+        />
+      </div>
+    )
+  }
   const followerChange = previous ? latest.followersCount - previous.followersCount : undefined
   const followingChange = previous ? latest.followingCount - previous.followingCount : undefined
   return (
     <div className="overview-page">
+      {privateCallout}
       <div className="metrics-strip">
         <SnapshotMetric label="Seguidores" value={latest.followersCount} change={followerChange} />
         <SnapshotMetric label="Seguindo" value={latest.followingCount} change={followingChange} />
@@ -683,8 +727,8 @@ function ProfilesPage({
                 <div className="profile-card__top">
                   <span className="profile-card__avatar">{account.handle.slice(0, 1).toUpperCase()}</span>
                   <span className="profile-card__identity">
-                    <strong>@{account.handle}</strong>
-                    <small>{latest ? `Atualizado em ${formatDate(latest.capturedAt)} · ${formatTime(latest.capturedAt)}` : 'Nenhuma verificação ainda'}</small>
+                    <strong>@{account.handle}{account.private && <Lock size={12} className="profile-private-icon" aria-label="Perfil privado" />}</strong>
+                    <small>{account.private ? (latest ? 'Perfil privado · dados podem estar desatualizados' : 'Perfil privado · seguidores e seguindo não importados') : latest ? `Atualizado em ${formatDate(latest.capturedAt)} · ${formatTime(latest.capturedAt)}` : 'Nenhuma verificação ainda'}</small>
                   </span>
                   <div className="profile-card__top-actions">
                     <button className={`profile-star ${isFavorite ? 'is-active' : ''}`} onClick={() => onToggleFavorite(account.handle)} aria-label={isFavorite ? `Remover @${account.handle} dos favoritos` : `Favoritar @${account.handle}`} title={isFavorite ? 'Remover dos favoritos' : 'Favoritar'}>
@@ -698,13 +742,13 @@ function ProfilesPage({
                 <div className="profile-card__metrics">
                   <span className="profile-metric">
                     <span className="profile-metric__label">Seguidores</span>
-                    <strong>{count(latest?.followersCount ?? 0)}</strong>
-                    <span className={`profile-metric__delta ${followerDelta === null ? '' : followerDelta > 0 ? 'is-up' : followerDelta < 0 ? 'is-down' : ''}`}>{followerDelta === null ? 'Referência inicial' : followerDelta === 0 ? 'Sem mudança' : `${followerDelta > 0 ? '+' : '−'}${count(Math.abs(followerDelta))} desde a última`}</span>
+                    <strong>{latest ? count(latest.followersCount) : account.private ? '—' : count(0)}</strong>
+                    <span className={`profile-metric__delta ${followerDelta === null ? '' : followerDelta > 0 ? 'is-up' : followerDelta < 0 ? 'is-down' : ''}`}>{account.private && !latest ? 'Sem dados importados' : followerDelta === null ? 'Referência inicial' : followerDelta === 0 ? 'Sem mudança' : `${followerDelta > 0 ? '+' : '−'}${count(Math.abs(followerDelta))} desde a última`}</span>
                   </span>
                   <span className="profile-metric">
                     <span className="profile-metric__label">Seguindo</span>
-                    <strong>{count(latest?.followingCount ?? 0)}</strong>
-                    <span className={`profile-metric__delta ${followingDelta === null ? '' : followingDelta > 0 ? 'is-up' : followingDelta < 0 ? 'is-down' : ''}`}>{followingDelta === null ? 'Referência inicial' : followingDelta === 0 ? 'Sem mudança' : `${followingDelta > 0 ? '+' : '−'}${count(Math.abs(followingDelta))} desde a última`}</span>
+                    <strong>{latest ? count(latest.followingCount) : account.private ? '—' : count(0)}</strong>
+                    <span className={`profile-metric__delta ${followingDelta === null ? '' : followingDelta > 0 ? 'is-up' : followingDelta < 0 ? 'is-down' : ''}`}>{account.private && !latest ? 'Sem dados importados' : followingDelta === null ? 'Referência inicial' : followingDelta === 0 ? 'Sem mudança' : `${followingDelta > 0 ? '+' : '−'}${count(Math.abs(followingDelta))} desde a última`}</span>
                   </span>
                 </div>
                 <div className="profile-card__footer">
@@ -733,7 +777,7 @@ function ProfilesPage({
               <div className="favorite-row" key={handle}>
                 <span className="favorite-row__icon"><Star size={13} fill="currentColor" /></span>
                 <span className="favorite-row__handle">@{handle}</span>
-                <span className="favorite-row__meta">{latest ? `Última verificação em ${formatDate(latest.capturedAt)} · ${formatTime(latest.capturedAt)}` : account ? 'Salvo nos favoritos' : 'Ainda sem verificação própria'}</span>
+                <span className="favorite-row__meta">{latest ? `Última verificação em ${formatDate(latest.capturedAt)} · ${formatTime(latest.capturedAt)}` : account?.private ? 'Privado · seguidores e seguindo não importados' : account ? 'Salvo nos favoritos' : 'Ainda sem verificação própria'}</span>
                 <div className="favorite-row__actions">
                   {account && <button className="text-button" onClick={() => onOpenProfile(handle)}>Abrir painel</button>}
                   <button className="button button--outline button--small" onClick={() => onScanProfile(handle)}><ScanLine size={13} /> Verificar</button>
@@ -1147,6 +1191,7 @@ export default function App() {
     .filter((snapshot) => snapshot.accountHandle === activeHandle)
     .sort((a, b) => b.capturedAt - a.capturedAt), [activeHandle, snapshots])
   const activeAccounts = useMemo(() => accounts.filter((account) => !archived.includes(account.handle)), [accounts, archived])
+  const activeAccount = useMemo(() => accounts.find((account) => account.handle === activeHandle), [accounts, activeHandle])
   const latest = activeSnapshots[0]
   const previous = activeSnapshots[1]
   const networkSnapshot = networkSnapshotKey ? activeSnapshots.find((snapshot) => snapshot.snapshotKey === networkSnapshotKey) : undefined
@@ -1301,6 +1346,26 @@ export default function App() {
       setConnectionError(error instanceof ApiError ? error.message : 'Não consegui remover a sessão manual.')
     } finally {
       setConnectionBusy(false)
+    }
+  }
+
+  const handleAddManual = async (handleInput: string) => {
+    const handle = normalizeHandle(handleInput)
+    if (!handle) return
+    try {
+      await addManualProfile(handle, true)
+      const nextArchived = await loadArchived()
+      setArchived(nextArchived)
+      await reload()
+      setActiveHandle(handle)
+      setScanOpen(false)
+      setScanError('')
+      setNotice({
+        kind: 'success',
+        message: `@${handle} adicionado como perfil privado. Ele aparece nos perfis acompanhados e no grafo, mas sem seguidores/seguindo importados.`,
+      })
+    } catch (error) {
+      setScanError(error instanceof ApiError ? error.message : 'Não consegui adicionar este perfil.')
     }
   }
 
@@ -1488,7 +1553,7 @@ export default function App() {
             <label className="account-select-wrap">
               <span className="account-avatar">{activeHandle ? activeHandle.slice(0, 1).toUpperCase() : <UserRound size={15} />}</span>
               <select value={activeHandle} onChange={(event) => setAccount(event.target.value)} aria-label="Selecionar conta">
-                {activeAccounts.map((account) => <option key={account.handle} value={account.handle}>@{account.handle}</option>)}
+                {activeAccounts.map((account) => <option key={account.handle} value={account.handle}>@{account.handle}{account.private ? ' (privado)' : ''}</option>)}
               </select>
               <ChevronDown size={14} />
             </label>
@@ -1520,7 +1585,7 @@ export default function App() {
         {!ready ? <div className="loading-page"><span className="spinner spinner--large" /><p>Abrindo o arquivo local…</p></div> : (
           <div className={view === 'graph' ? 'page-content page-content--graph' : 'page-content'}>
             {notice && <div className={`notice notice--${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>{noticeIcon}<span>{notice.message}</span><button aria-label="Dispensar aviso" onClick={() => setNotice(null)}><X size={14} /></button></div>}
-            {view === 'overview' && <Overview latest={latest} previous={previous} latestLists={latest ? listsByKey[latest.snapshotKey] : undefined} previousLists={previous ? listsByKey[previous.snapshotKey] : undefined} onGoToHistory={goToHistory} onScan={beginScan} connection={connection} onOpenConnection={openConnection} />}
+            {view === 'overview' && <Overview latest={latest} previous={previous} account={activeAccount} latestLists={latest ? listsByKey[latest.snapshotKey] : undefined} previousLists={previous ? listsByKey[previous.snapshotKey] : undefined} onGoToHistory={goToHistory} onScan={beginScan} connection={connection} onOpenConnection={openConnection} />}
             {view === 'profiles' && <ProfilesPage accounts={activeAccounts} snapshots={snapshots} favorites={favorites} archived={archived} onOpenProfile={setAccount} onToggleFavorite={toggleFavorite} onArchive={handleArchive} onOpenArchived={() => setView('archived')} onScan={beginScan} onScanProfile={beginScanFor} connection={connection} onOpenConnection={openConnection} />}
             {view === 'archived' && <ArchivedPage archived={archived} accounts={accounts} snapshots={snapshots} onUnarchive={handleUnarchive} onBack={() => setView('profiles')} />}
             {view === 'graph' && <GraphPage accounts={activeAccounts} favorites={favorites.filter((handle) => !archived.includes(handle))} archived={archived} snapshots={snapshots} onScan={beginScan} onScanProfile={beginScanFor} onToggleFavorite={toggleFavorite} onOpenProfile={setAccount} />}
@@ -1529,7 +1594,7 @@ export default function App() {
           </div>
         )}
       </main>
-      <ScanDialog isOpen={scanOpen} initialHandle={scanTarget || activeHandle} onClose={closeScan} onScan={handleStartScan} scanning={scanning} error={scanError} progress={progress} connection={connection} onOpenConnection={openConnection} />
+      <ScanDialog isOpen={scanOpen} initialHandle={scanTarget || activeHandle} onClose={closeScan} onScan={handleStartScan} onAddManual={handleAddManual} scanning={scanning} error={scanError} progress={progress} connection={connection} onOpenConnection={openConnection} />
       <ConnectionDialog isOpen={connectionOpen} onClose={() => setConnectionOpen(false)} connection={connection} busy={connectionBusy} error={connectionError} onDetect={refreshConnection} onSaveManual={handleSaveManual} onClearManual={handleClearManual} />
       <HelpDialog isOpen={helpOpen} onClose={() => setHelpOpen(false)} onOpenConnection={openConnection} />
       <DataDialog isOpen={dataOpen} onClose={() => setDataOpen(false)} onExport={handleExport} onRestoreFile={handleRestore} onRemove={handleRemoveAccount} activeHandle={activeHandle} snapshotCount={activeSnapshots.length} accountsCount={accounts.length} backupInputRef={restoreInputRef} />

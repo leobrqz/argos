@@ -1,0 +1,141 @@
+# AGENTS.md
+
+Instruções para agentes de IA que forem operar ou alterar o Argos.
+
+## Visão geral
+
+Argos é um painel local para acompanhar seguidores/seguindo de perfis do Instagram e comparar o que mudou entre verificações. Tudo roda na máquina do usuário.
+
+- **API**: Express em `http://127.0.0.1:8787` (`server/index.mjs`).
+- **Interface (dev)**: `http://localhost:5173` (Vite com proxy `/api` → 8787).
+- **Interface (produção local)**: `http://127.0.0.1:8787` após `npm run build`.
+- **Fonte da verdade**: `data/argos.db` (SQLite). Não existe nuvem nem sincronização.
+- **Sessão manual opcional**: `data/session.json`; navegador de varredura: `data/playwright-profile`.
+- As verificações usam o Firefox do usuário via Playwright. São **somente leitura**: o Argos não publica, não segue, não envia mensagens.
+
+## Regras invioláveis
+
+1. **Nunca apague, resete ou recrie** `data/argos.db`, `data/session.json`, `data/playwright-profile` nem as chaves de `localStorage` do app. O histórico e o layout do grafo são trabalho do usuário.
+2. Prefira **arquivar** (`PUT /api/archived/:handle`) a excluir. `DELETE /api/archive/accounts/:handle` apaga a conta e todas as verificações dela — só use com pedido explícito.
+3. **Não suba servidor em background** se o usuário já roda `npm run dev`. Verifique antes: `curl http://127.0.0.1:8787/api/health`.
+4. Verificações são caras e o Instagram limita leituras frequentes. Não dispare scans em loop; respeite 409 e intervalos.
+5. Não altere as chaves de persistência da UI (`argos.graph.*`, `argos.activeHandle`) sem necessidade; mudanças de nome quebram o estado salvo.
+6. Mantenha textos da interface em **pt-BR** e commits em português, no imperativo (ex.: "Adiciona…", "Corrige…").
+
+## Comandos
+
+```bash
+npm run dev        # API (8787) + UI (5173)
+npm run dev:api    # só a API
+npm run dev:web    # só o Vite
+npm test           # vitest (25 testes)
+npm run build      # tsc + vite build
+npm start          # API servindo dist/ em 8787
+ARGOS_HEADLESS=0 npm run dev   # scan com navegador visível
+```
+
+Antes de mexer na API, confirme sessão:
+
+```bash
+curl -s http://127.0.0.1:8787/api/health
+curl -s http://127.0.0.1:8787/api/connection
+```
+
+`/api/connection` retorna `{ connected, source: "firefox"|"manual"|null, expiresAt, cookieCount, message }`.
+
+## Fluxo de uma verificação
+
+1. `POST /api/scan` com `{ "username": "@perfil" | "https://instagram.com/perfil", "limit": 5000 }`.
+   - Limite: 1–50000, padrão 5000, páginas de 50.
+   - `202 { jobId, job }`; `409 scan_busy` se já houver scan; `400 invalid_username`; `401 no_session`.
+2. `GET /api/scan/:jobId` a cada ~2 s até `status` virar `done` ou `error`.
+   - `job`: `{ id, username, status: "running"|"done"|"error", progress: { stage, followers, following, message }, result?, error? }`.
+   - `result`: `{ profile: { username, userId, isPrivate }, followers: string[], following: string[], truncated, limitedByInstagram, scannedAt, durationMs }`.
+   - Jobs vivem em memória por 30 min. Se a API reiniciar no meio, o job some (`404 job_not_found`) — trate como falha e tente de novo.
+3. **O scan não salva sozinho.** Persista com `POST /api/archive/snapshots`:
+
+```json
+{
+  "handle": "perfil",
+  "followers": ["@"],
+  "following": ["@"],
+  "sourceFiles": ["varredura ao vivo"],
+  "truncated": false,
+  "limitedByInstagram": false
+}
+```
+
+Retorna `201` com o snapshot salvo (`snapshotKey`, `accountHandle`, `capturedAt`, `followersCount`, `followingCount`, `truncated`, `limitedByInstagram`).
+
+Erros de job: `no_session`, `browser_missing`, `session_expired`, `rate_limited`, `profile_not_found`, `private_account`, `instagram_error`, `scan_failed`. Perfil privado só é legível se a conta conectada o segue; caso contrário, use perfil manual.
+
+## API
+
+| Método | Rota | Uso |
+|---|---|---|
+| GET | `/api/health` | `{ ok: true }` |
+| GET | `/api/connection` | status da sessão |
+| POST | `/api/connection/detect` | revalida a sessão do Firefox |
+| POST | `/api/connection/manual` | salva `{ cookie/sessionId, csrfToken }` |
+| DELETE | `/api/connection/manual` | remove a sessão manual |
+| POST | `/api/scan` | inicia verificação (job) |
+| GET | `/api/scan/:jobId` | progresso/resultado do job |
+| GET | `/api/archive` | `{ accounts, snapshots }` (snapshots desc) |
+| GET | `/api/archive/lists/:snapshotKey` | `{ snapshotKey, followers, following }` |
+| POST | `/api/archive/snapshots` | salva uma verificação |
+| POST | `/api/archive/manual-profiles` | `{ handle, private }` — perfil sem dados |
+| POST | `/api/archive/restore` | restaura backup (aditivo) |
+| DELETE | `/api/archive/accounts/:handle` | **destrutivo**: apaga conta + histórico |
+| GET | `/api/archive/backup` | backup JSON (`argos-local-backup`) |
+| GET | `/api/favorites` | `{ favorites: string[] }` |
+| PUT/DELETE | `/api/favorites/:handle` | adiciona/remove favorito |
+| GET | `/api/archived` | `{ archived: string[] }` |
+| PUT/DELETE | `/api/archived/:handle` | arquiva/desarquiva (reversível) |
+| GET | `/api/graph` | grafo de relações |
+| GET | `/api/dossier/:handle` | dossiê do perfil |
+| PUT | `/api/dossier/:handle/notes` | `{ note, tags: string[] }` |
+
+Erros seguem `{ error: { code, message } }`. Handles são normalizados (minúsculos, sem `@`/URL).
+
+## Modelo de dados
+
+- `accounts`: perfis que já tiveram verificação ou foram adicionados manualmente.
+- `snapshots`: uma linha por verificação, com contagens; `lists` guarda os arrays de seguidores/seguindo.
+- `favorites`, `archived_profiles`, `manual_profiles`, `notes`: estado local do usuário.
+- `manual_profiles`: perfil adicionado sem dados (privado). Um scan bem-sucedido limpa o flag manual.
+- Contagens e diffs são sempre derivados das listas; não edite contadores à mão.
+
+### Semântica do grafo
+
+- `followers` = quem segue a conta; `following` = quem a conta segue.
+- Aresta `source → target` significa **source segue target**. `mutual: true` quando há aresta nos dois sentidos.
+- Nós `tracked` são contas com snapshot ou perfil manual; `favorite` é favorito; `connection` é qualquer pessoa que aparece nas listas.
+- `GET /api/graph` retorna `{ nodes, edges, stats, truncated }`; `node` inclui `id, tracked, favorite, kind, groupId, degree, followersCount, followingCount, snapshotCount, manual, private, hasData` e, para conexões, `closeness` (nota 0–100 + componentes).
+- O grafo mostra todos os anchors e no máximo **320 conexões** (as mais relevantes por nº de perfis, proximidade e grau); `truncated: true` quando há mais.
+- Arquivados ficam fora do grafo, das análises e do dossiê. Favoritos viram nós mesmo sem snapshot.
+
+### Dossiê
+
+`GET /api/dossier/:handle` retorna `{ handle, kind, isAnchor, tracked, favorite, manual, private, hasData, followersCount, followingCount, capturedAt, snapshotCount, closeness, summary, relationships[], events[], closest[], notes }`.
+
+- `events[].type`: `first-seen`, `became-mutual`, `started-following`, `gained-follower`, `stopped-following`, `lost-follower`, `mutual-ended`.
+- `closeness.components`: `mutuality`, `reach`, `bridges`, `longevity`, `recency` (0–100).
+- Notas: `PUT /api/dossier/:handle/notes` com `{ note, tags }` (nota até 4000 chars, até 12 tags). Entram no backup.
+
+## Interface
+
+Views: **Painel** (resumo e diff), **Perfis** (+ **Arquivados**), **Grafo**, **Histórico**, **Listas**. Diálogos: **Conexão**, **Dados e backup**, **Ajuda**.
+
+No Grafo:
+
+- **Apenas relações**: filtro global (Segue/Seguidores/Mútuos + Caminhos entre perfis). O botão liga/desliga; a seta abre as opções.
+- **Proximidade**: mapa de calor + ranking; escopo em toda a rede ou em um perfil.
+- **Investigar**: o botão liga/desliga o recorte; a seta abre a configuração (2+ perfis, modo estrela ou todos os pares, passos). **Sair** restaura o grafo.
+- **Arrasto livre**: física só durante o arrasto; posições ficam salvas.
+- Clicar num nó abre o dossiê.
+
+Chaves de `localStorage` (preserve): `argos.activeHandle`, `argos.graph.freeMode`, `argos.graph.positions.v1`, `argos.graph.nodeScale.v1`, `argos.graph.closeness.v1`, `argos.graph.closenessScope.v1`, `argos.graph.globalFilters.v1`, `argos.graph.nodeFilters.v1`.
+
+## Antes de concluir uma mudança
+
+Rode `npm test` e `npm run build`. Não deixe servidor rodando nem processos Playwright órfãos. Se alterar comportamento documentado, atualize `README.md`, `GRAPH.md`, `PRODUCT.md` e `DESIGN.md` conforme o caso.

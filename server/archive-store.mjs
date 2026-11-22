@@ -87,6 +87,10 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       handle TEXT PRIMARY KEY,
       created_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS flagged_profiles (
+      handle TEXT PRIMARY KEY,
+      created_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS archived_profiles (
       handle TEXT PRIMARY KEY,
       archived_at INTEGER NOT NULL
@@ -129,6 +133,9 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
   const selectFavorites = db.prepare('SELECT handle FROM favorites ORDER BY handle ASC')
   const insertFavorite = db.prepare('INSERT INTO favorites (handle, created_at) VALUES (?, ?) ON CONFLICT(handle) DO NOTHING')
   const deleteFavorite = db.prepare('DELETE FROM favorites WHERE handle = ?')
+  const selectFlagged = db.prepare('SELECT handle FROM flagged_profiles ORDER BY handle ASC')
+  const insertFlagged = db.prepare('INSERT INTO flagged_profiles (handle, created_at) VALUES (?, ?) ON CONFLICT(handle) DO NOTHING')
+  const deleteFlagged = db.prepare('DELETE FROM flagged_profiles WHERE handle = ?')
   const selectArchived = db.prepare('SELECT handle FROM archived_profiles ORDER BY archived_at DESC, handle ASC')
   const insertArchived = db.prepare('INSERT INTO archived_profiles (handle, archived_at) VALUES (?, ?) ON CONFLICT(handle) DO NOTHING')
   const deleteArchived = db.prepare('DELETE FROM archived_profiles WHERE handle = ?')
@@ -196,6 +203,25 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     if (handle) deleteFavorite.run(handle)
     invalidateCaches()
     return loadFavorites()
+  }
+
+  function loadFlagged() {
+    return selectFlagged.all().map((row) => row.handle)
+  }
+
+  function flagProfile(handleInput) {
+    const handle = normalizeHandle(handleInput)
+    if (!handle) throw new Error('Digite um @ válido para sinalizar.')
+    insertFlagged.run(handle, Date.now())
+    invalidateCaches()
+    return loadFlagged()
+  }
+
+  function unflagProfile(handleInput) {
+    const handle = normalizeHandle(handleInput)
+    if (handle) deleteFlagged.run(handle)
+    invalidateCaches()
+    return loadFlagged()
   }
 
   function loadArchived() {
@@ -356,8 +382,9 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       if (!latest.has(row.account_handle)) latest.set(row.account_handle, row)
     }
     const favorites = new Set(loadFavorites().filter((handle) => !archived.has(handle)))
+    const flagged = new Set(loadFlagged())
     const manualProfiles = new Map(selectManualProfiles.all().map((row) => [row.handle, Boolean(row.private)]))
-    const fingerprint = `${[...latest.entries()].map(([handle, row]) => `${handle}:${row.snapshot_key}`).sort().join('|')}#${[...favorites].sort().join(',')}#${[...archived].sort().join(',')}#${[...manualProfiles.entries()].map(([handle, isPrivate]) => `${handle}:${isPrivate ? 1 : 0}`).sort().join(',')}`
+    const fingerprint = `${[...latest.entries()].map(([handle, row]) => `${handle}:${row.snapshot_key}`).sort().join('|')}#${[...favorites].sort().join(',')}#${[...archived].sort().join(',')}#${[...flagged].sort().join(',')}#${[...manualProfiles.entries()].map(([handle, isPrivate]) => `${handle}:${isPrivate ? 1 : 0}`).sort().join(',')}`
     if (graphCache?.fingerprint === fingerprint && Date.now() - graphCache.cachedAt < 60 * 60 * 1000) return graphCache.value
 
     const nodes = new Map()
@@ -382,6 +409,7 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
         degree: 0,
         manual: isManual,
         private: isManual ? manualProfiles.get(handle) : false,
+        flagged: flagged.has(handle),
         hasData,
       }
       nodes.set(handle, node)
@@ -774,6 +802,7 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       favorite: favorites.has(handle),
       manual: Boolean(node?.manual),
       private: Boolean(node?.private),
+      flagged: Boolean(node?.flagged),
       hasData: Boolean(node?.hasData ?? latest.has(handle)),
       followersCount: node?.followersCount ?? null,
       followingCount: node?.followingCount ?? null,
@@ -856,6 +885,7 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       snapshots,
       lists,
       favorites: loadFavorites(),
+      flagged: loadFlagged(),
       archived: loadArchived(),
       notes,
       manualProfiles,
@@ -896,6 +926,14 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
 
     const archivedHandles = Array.isArray(backup.archived)
       ? backup.archived.flatMap((item) => {
+        const raw = typeof item === 'string' ? item : item && typeof item.handle === 'string' ? item.handle : ''
+        const handle = normalizeHandle(raw)
+        return handle ? [handle] : []
+      })
+      : []
+
+    const flaggedHandles = Array.isArray(backup.flagged)
+      ? backup.flagged.flatMap((item) => {
         const raw = typeof item === 'string' ? item : item && typeof item.handle === 'string' ? item.handle : ''
         const handle = normalizeHandle(raw)
         return handle ? [handle] : []
@@ -961,6 +999,7 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       }
       for (const handle of favoriteHandles) insertFavorite.run(handle, Date.now())
       for (const handle of archivedHandles) insertArchived.run(handle, Date.now())
+      for (const handle of flaggedHandles) insertFlagged.run(handle, Date.now())
       if (Array.isArray(backup.notes)) {
         for (const entry of backup.notes) {
           if (!entry || typeof entry.handle !== 'string') continue
@@ -1003,6 +1042,7 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       const result = db.prepare('DELETE FROM accounts WHERE handle = ?').run(handle)
       deleteArchived.run(handle)
       deleteManualProfile.run(handle)
+      deleteFlagged.run(handle)
       db.exec('COMMIT')
       invalidateCaches()
       return Number(result.changes) > 0
@@ -1022,6 +1062,9 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     loadFavorites,
     addFavorite,
     removeFavorite,
+    loadFlagged,
+    flagProfile,
+    unflagProfile,
     loadArchived,
     archiveProfile,
     unarchiveProfile,

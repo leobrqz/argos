@@ -61,6 +61,8 @@ O botão **Proximidade** liga um mapa de calor com o ranking das pessoas mais pr
 
 O modo **Investigar** permite escolher dois ou mais perfis e isolar o subgrafo com os menores caminhos entre eles. Há dois recortes: **a partir de um perfil central** (X com Y e X com Z, sem exigir Y com Z) ou **todos os pares entre si**. O painel mostra os passos de cada par e o grafo se reorganiza para destacar os caminhos — no Arrasto livre, as posições salvas são preservadas. O botão **Investigar** liga/desliga o recorte; a **setinha ao lado** abre e fecha a configuração. Com 2+ perfis o recorte continua ativo mesmo com o painel fechado. **Sair** restaura o grafo completo. Os filtros de relação ficam pausados durante a investigação.
 
+O **alerta** é o triângulo vermelho que marca perfis para atenção ou perigo. Ligue/desligue no card de **Perfis**, na lista de **Listas** ou no painel de detalhes do **Grafo**; o sinal aparece no avatar e no nó do grafo, e o alerta fica salvo no banco (entra no backup). É independente de favorito e de arquivado.
+
 Clicar em qualquer nó abre o **dossiê**: nota de proximidade com a composição, primeira e última vez visto, verificações em que apareceu, primeiro mútuo, relações com cada perfil monitorado, informação de ponte, linha do tempo de mudanças e **notas/tags locais**. As notas entram no backup.
 
 Favoritos podem ser marcados com a estrela na visualização das listas. Eles aparecem na seção **Favoritos** de Perfis e viram nós do grafo mesmo antes de terem uma verificação própria.

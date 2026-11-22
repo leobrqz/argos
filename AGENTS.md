@@ -28,7 +28,7 @@ Argos é um painel local para acompanhar seguidores/seguindo de perfis do Instag
 npm run dev        # API (8787) + UI (5173)
 npm run dev:api    # só a API
 npm run dev:web    # só o Vite
-npm test           # vitest (25 testes)
+npm test           # vitest (26 testes)
 npm run build      # tsc + vite build
 npm start          # API servindo dist/ em 8787
 ARGOS_HEADLESS=0 npm run dev   # scan com navegador visível
@@ -89,6 +89,8 @@ Erros de job: `no_session`, `browser_missing`, `session_expired`, `rate_limited`
 | GET | `/api/archive/backup` | backup JSON (`argos-local-backup`) |
 | GET | `/api/favorites` | `{ favorites: string[] }` |
 | PUT/DELETE | `/api/favorites/:handle` | adiciona/remove favorito |
+| GET | `/api/flagged` | `{ flagged: string[] }` — perfis com alerta |
+| PUT/DELETE | `/api/flagged/:handle` | adiciona/remove alerta (triângulo) |
 | GET | `/api/archived` | `{ archived: string[] }` |
 | PUT/DELETE | `/api/archived/:handle` | arquiva/desarquiva (reversível) |
 | GET | `/api/graph` | grafo de relações |
@@ -102,6 +104,7 @@ Erros seguem `{ error: { code, message } }`. Handles são normalizados (minúscu
 - `accounts`: perfis que já tiveram verificação ou foram adicionados manualmente.
 - `snapshots`: uma linha por verificação, com contagens; `lists` guarda os arrays de seguidores/seguindo.
 - `favorites`, `archived_profiles`, `manual_profiles`, `notes`: estado local do usuário.
+- `flagged_profiles`: handles marcados com alerta (triângulo vermelho). Funciona para qualquer perfil, inclusive conexões; entra no backup.
 - `manual_profiles`: perfil adicionado sem dados (privado). Um scan bem-sucedido limpa o flag manual.
 - Contagens e diffs são sempre derivados das listas; não edite contadores à mão.
 
@@ -132,6 +135,7 @@ No Grafo:
 - **Proximidade**: mapa de calor + ranking; escopo em toda a rede ou em um perfil.
 - **Investigar**: o botão liga/desliga o recorte; a seta abre a configuração (2+ perfis, modo estrela ou todos os pares, passos). **Sair** restaura o grafo.
 - **Arrasto livre**: física só durante o arrasto; posições ficam salvas.
+- **Alerta**: o triângulo vermelho marca perfis para atenção. Ligue/desligue no card em **Perfis**, na lista de **Listas** ou no painel do **Grafo**; o sinal aparece no avatar e no nó do grafo. O alerta fica salvo no banco e entra no backup.
 - Clicar num nó abre o dossiê.
 
 Chaves de `localStorage` (preserve): `argos.activeHandle`, `argos.graph.freeMode`, `argos.graph.positions.v1`, `argos.graph.nodeScale.v1`, `argos.graph.closeness.v1`, `argos.graph.closenessScope.v1`, `argos.graph.globalFilters.v1`, `argos.graph.nodeFilters.v1`.

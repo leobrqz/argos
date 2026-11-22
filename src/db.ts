@@ -34,6 +34,7 @@ export type ArchiveBackup = {
   snapshots: Snapshot[]
   lists: SnapshotLists[]
   favorites?: string[]
+  flagged?: string[]
   archived?: string[]
   notes?: Array<{ handle: string; note: string; tags: string[]; updatedAt: number }>
   manualProfiles?: Array<{ handle: string; private: boolean; createdAt: number }>
@@ -93,6 +94,7 @@ export type GraphNode = {
   degree: number
   manual?: boolean
   private?: boolean
+  flagged?: boolean
   hasData?: boolean
   closeness?: GraphCloseness | null
 }
@@ -129,6 +131,7 @@ export type Dossier = {
   favorite: boolean
   manual: boolean
   private: boolean
+  flagged: boolean
   hasData: boolean
   followersCount: number | null
   followingCount: number | null
@@ -295,6 +298,21 @@ export async function addFavorite(handle: string): Promise<string[]> {
 export async function removeFavorite(handle: string): Promise<string[]> {
   const result = await apiRequest<{ favorites: string[] }>(`/api/favorites/${encodeURIComponent(handle)}`, { method: 'DELETE' }, 20000)
   return result.favorites
+}
+
+export async function loadFlagged(): Promise<string[]> {
+  const result = await apiRequest<{ flagged: string[] }>('/api/flagged', {}, 20000)
+  return result.flagged
+}
+
+export async function flagProfile(handle: string): Promise<string[]> {
+  const result = await apiRequest<{ flagged: string[] }>(`/api/flagged/${encodeURIComponent(handle)}`, { method: 'PUT' }, 20000)
+  return result.flagged
+}
+
+export async function unflagProfile(handle: string): Promise<string[]> {
+  const result = await apiRequest<{ flagged: string[] }>(`/api/flagged/${encodeURIComponent(handle)}`, { method: 'DELETE' }, 20000)
+  return result.flagged
 }
 
 export async function loadArchived(): Promise<string[]> {

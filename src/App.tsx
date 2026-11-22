@@ -27,6 +27,7 @@ import {
   ShieldCheck,
   Star,
   Trash2,
+  TriangleAlert,
   UserRound,
   Users,
   UsersRound,
@@ -44,6 +45,9 @@ import {
   addFavorite,
   removeFavorite,
   loadFavorites,
+  loadFlagged,
+  flagProfile,
+  unflagProfile,
   archiveProfile,
   unarchiveProfile,
   loadArchived,
@@ -652,13 +656,23 @@ function Overview({
   )
 }
 
+function AlertMark({ className = '' }: { className?: string }) {
+  return (
+    <span className={`alert-mark ${className}`.trim()} title="Perfil sinalizado para atenção" aria-label="Perfil sinalizado">
+      <TriangleAlert size={11} />
+    </span>
+  )
+}
+
 function ProfilesPage({
   accounts,
   snapshots,
   favorites,
+  flagged,
   archived,
   onOpenProfile,
   onToggleFavorite,
+  onToggleFlag,
   onArchive,
   onOpenArchived,
   onScan,
@@ -669,9 +683,11 @@ function ProfilesPage({
   accounts: ProfileAccount[]
   snapshots: Snapshot[]
   favorites: string[]
+  flagged: string[]
   archived: string[]
   onOpenProfile: (handle: string) => void
   onToggleFavorite: (handle: string) => void
+  onToggleFlag: (handle: string) => void
   onArchive: (handle: string) => void
   onOpenArchived: () => void
   onScan: () => void
@@ -680,6 +696,7 @@ function ProfilesPage({
   onOpenConnection: () => void
 }) {
   const favoriteSet = useMemo(() => new Set(favorites), [favorites])
+  const flaggedSet = useMemo(() => new Set(flagged), [flagged])
   const profiles = useMemo(() => accounts.map((account) => {
     const history = snapshots
       .filter((snapshot) => snapshot.accountHandle === account.handle)
@@ -722,15 +739,19 @@ function ProfilesPage({
             const followerDelta = latest && previous ? latest.followersCount - previous.followersCount : null
             const followingDelta = latest && previous ? latest.followingCount - previous.followingCount : null
             const isFavorite = favoriteSet.has(account.handle)
+            const isFlagged = flaggedSet.has(account.handle)
             return (
               <article className="profile-card" key={account.handle}>
                 <div className="profile-card__top">
-                  <span className="profile-card__avatar">{account.handle.slice(0, 1).toUpperCase()}</span>
+                  <span className="profile-card__avatar">{account.handle.slice(0, 1).toUpperCase()}{isFlagged && <AlertMark className="alert-mark--avatar" />}</span>
                   <span className="profile-card__identity">
                     <strong>@{account.handle}{account.private && <Lock size={12} className="profile-private-icon" aria-label="Perfil privado" />}</strong>
                     <small>{account.private ? (latest ? 'Perfil privado · dados podem estar desatualizados' : 'Perfil privado · seguidores e seguindo não importados') : latest ? `Atualizado em ${formatDate(latest.capturedAt)} · ${formatTime(latest.capturedAt)}` : 'Nenhuma verificação ainda'}</small>
                   </span>
                   <div className="profile-card__top-actions">
+                    <button className={`profile-alert ${isFlagged ? 'is-active' : ''}`} onClick={() => onToggleFlag(account.handle)} aria-label={isFlagged ? `Remover alerta de @${account.handle}` : `Sinalizar @${account.handle} para atenção`} title={isFlagged ? 'Remover alerta' : 'Sinalizar para atenção'}>
+                      <TriangleAlert size={15} />
+                    </button>
                     <button className={`profile-star ${isFavorite ? 'is-active' : ''}`} onClick={() => onToggleFavorite(account.handle)} aria-label={isFavorite ? `Remover @${account.handle} dos favoritos` : `Favoritar @${account.handle}`} title={isFavorite ? 'Remover dos favoritos' : 'Favoritar'}>
                       <Star size={16} fill={isFavorite ? 'currentColor' : 'none'} />
                     </button>
@@ -776,11 +797,12 @@ function ProfilesPage({
             {favoriteRows.map(({ handle, account, latest }) => (
               <div className="favorite-row" key={handle}>
                 <span className="favorite-row__icon"><Star size={13} fill="currentColor" /></span>
-                <span className="favorite-row__handle">@{handle}</span>
+                <span className="favorite-row__handle">@{handle}{flaggedSet.has(handle) && <AlertMark />}</span>
                 <span className="favorite-row__meta">{latest ? `Última verificação em ${formatDate(latest.capturedAt)} · ${formatTime(latest.capturedAt)}` : account?.private ? 'Privado · seguidores e seguindo não importados' : account ? 'Salvo nos favoritos' : 'Ainda sem verificação própria'}</span>
                 <div className="favorite-row__actions">
                   {account && <button className="text-button" onClick={() => onOpenProfile(handle)}>Abrir painel</button>}
                   <button className="button button--outline button--small" onClick={() => onScanProfile(handle)}><ScanLine size={13} /> Verificar</button>
+                  <button className={`icon-button ${flaggedSet.has(handle) ? 'is-alert' : ''}`} onClick={() => onToggleFlag(handle)} aria-label={flaggedSet.has(handle) ? `Remover alerta de @${handle}` : `Sinalizar @${handle} para atenção`} title={flaggedSet.has(handle) ? 'Remover alerta' : 'Sinalizar para atenção'}><TriangleAlert size={15} /></button>
                   <button className="icon-button" onClick={() => onToggleFavorite(handle)} aria-label={`Remover @${handle} dos favoritos`}><Star size={15} fill="currentColor" /></button>
                 </div>
               </div>
@@ -794,17 +816,20 @@ function ProfilesPage({
 
 function ArchivedPage({
   archived,
+  flagged,
   accounts,
   snapshots,
   onUnarchive,
   onBack,
 }: {
   archived: string[]
+  flagged: string[]
   accounts: ProfileAccount[]
   snapshots: Snapshot[]
   onUnarchive: (handle: string) => void
   onBack: () => void
 }) {
+  const flaggedSet = useMemo(() => new Set(flagged), [flagged])
   const rows = archived.map((handle) => {
     const history = snapshots
       .filter((snapshot) => snapshot.accountHandle === handle)
@@ -829,9 +854,9 @@ function ArchivedPage({
           <div className="archived-list">
             {rows.map(({ handle, account, latest }) => (
               <div className="archived-row" key={handle}>
-                <span className="profile-card__avatar">{handle.slice(0, 1).toUpperCase()}</span>
+                <span className="profile-card__avatar">{handle.slice(0, 1).toUpperCase()}{flaggedSet.has(handle) && <AlertMark className="alert-mark--avatar" />}</span>
                 <span className="archived-row__main">
-                  <strong>@{handle}</strong>
+                  <strong>@{handle}{flaggedSet.has(handle) && <AlertMark />}</strong>
                   <small>{latest ? `Última verificação em ${formatDate(latest.capturedAt)} · ${formatTime(latest.capturedAt)}` : account ? 'Salvo no arquivo local' : 'Ainda sem verificação própria'}</small>
                 </span>
                 {latest && (
@@ -935,7 +960,9 @@ function NetworkPage({
   selectedKey,
   selectedLists,
   favorites,
+  flagged,
   onToggleFavorite,
+  onToggleFlag,
   onSelectSnapshot,
   onBack,
   onScan,
@@ -946,7 +973,9 @@ function NetworkPage({
   selectedKey: string
   selectedLists: SnapshotLists | undefined
   favorites: string[]
+  flagged: string[]
   onToggleFavorite: (handle: string) => void
+  onToggleFlag: (handle: string) => void
   onSelectSnapshot: (key: string) => void
   onBack: () => void
   onScan: () => void
@@ -955,6 +984,7 @@ function NetworkPage({
 }) {
   const [profileFilter, setProfileFilter] = useState('all')
   const [dayFilter, setDayFilter] = useState('all')
+  const flaggedSet = useMemo(() => new Set(flagged), [flagged])
   const sorted = useMemo(() => [...snapshots].sort((a, b) => b.capturedAt - a.capturedAt), [snapshots])
   const selectedSnapshot = selectedKey ? sorted.find((snapshot) => snapshot.snapshotKey === selectedKey) : undefined
   const profiles = useMemo(() => [...new Set(sorted.map((snapshot) => snapshot.accountHandle))].sort(), [sorted])
@@ -981,7 +1011,7 @@ function NetworkPage({
         </div>
       )
     }
-    return <SnapshotListView snapshot={selectedSnapshot} lists={selectedLists} favorites={favorites} onToggleFavorite={onToggleFavorite} onBack={onBack} />
+    return <SnapshotListView snapshot={selectedSnapshot} lists={selectedLists} favorites={favorites} flagged={flagged} onToggleFavorite={onToggleFavorite} onToggleFlag={onToggleFlag} onBack={onBack} />
   }
 
   if (sorted.length === 0) return <EmptyWorkspace onScan={onScan} connection={connection} onOpenConnection={onOpenConnection} />
@@ -1014,7 +1044,7 @@ function NetworkPage({
           <div className="archive-list">
             {filtered.map((snapshot) => (
               <button type="button" className="archive-row" key={snapshot.snapshotKey} onClick={() => onSelectSnapshot(snapshot.snapshotKey)}>
-                <span className="archive-row__avatar">{snapshot.accountHandle.slice(0, 1).toUpperCase()}</span>
+                <span className="archive-row__avatar">{snapshot.accountHandle.slice(0, 1).toUpperCase()}{flaggedSet.has(snapshot.accountHandle) && <AlertMark className="alert-mark--avatar" />}</span>
                 <span className="archive-row__main">
                   <strong>@{snapshot.accountHandle}</strong>
                   <small>{formatDate(snapshot.capturedAt)} · {formatTime(snapshot.capturedAt)}</small>
@@ -1037,18 +1067,23 @@ function SnapshotListView({
   snapshot,
   lists,
   favorites,
+  flagged,
   onToggleFavorite,
+  onToggleFlag,
   onBack,
 }: {
   snapshot: Snapshot
   lists: SnapshotLists
   favorites: string[]
+  flagged: string[]
   onToggleFavorite: (handle: string) => void
+  onToggleFlag: (handle: string) => void
   onBack: () => void
 }) {
   const [listType, setListType] = useState<'followers' | 'following'>('followers')
   const [searchTerm, setSearchTerm] = useState('')
   const favoriteSet = useMemo(() => new Set(favorites), [favorites])
+  const flaggedSet = useMemo(() => new Set(flagged), [flagged])
   const listRef = useRef<HTMLDivElement>(null)
   const currentList = lists[listType]
   const filtered = useMemo(() => {
@@ -1084,9 +1119,13 @@ function SnapshotListView({
               {rowVirtualizer.getVirtualItems().map((virtualRow) => {
                 const handle = filtered[virtualRow.index]
                 const isFavorite = favoriteSet.has(handle)
+                const isFlagged = flaggedSet.has(handle)
                 return (
                   <li key={handle} style={{ transform: `translateY(${virtualRow.start}px)` }}>
-                    <span className="network-handle">@{handle}</span>
+                    <span className="network-handle">@{handle}{isFlagged && <AlertMark />}</span>
+                    <button className={`network-alert ${isFlagged ? 'is-active' : ''}`} onClick={() => onToggleFlag(handle)} aria-label={isFlagged ? `Remover alerta de @${handle}` : `Sinalizar @${handle} para atenção`} title={isFlagged ? 'Remover alerta' : 'Sinalizar para atenção'}>
+                      <TriangleAlert size={14} />
+                    </button>
                     <button className={`network-star ${isFavorite ? 'is-active' : ''}`} onClick={() => onToggleFavorite(handle)} aria-label={isFavorite ? `Remover @${handle} dos favoritos` : `Favoritar @${handle}`} title={isFavorite ? 'Remover dos favoritos' : 'Favoritar'}>
                       <Star size={14} fill={isFavorite ? 'currentColor' : 'none'} />
                     </button>
@@ -1111,6 +1150,7 @@ export default function App() {
   const [view, setView] = useState<View>('overview')
   const [ready, setReady] = useState(false)
   const [favorites, setFavorites] = useState<string[]>([])
+  const [flagged, setFlagged] = useState<string[]>([])
   const [archived, setArchived] = useState<string[]>([])
   const [scanOpen, setScanOpen] = useState(false)
   const [scanTarget, setScanTarget] = useState('')
@@ -1155,6 +1195,7 @@ export default function App() {
 
   useEffect(() => {
     loadFavorites().then(setFavorites).catch(() => { /* O grafo funciona sem favoritos. */ })
+    loadFlagged().then(setFlagged).catch(() => { /* O app funciona sem alertas. */ })
     loadArchived().then(setArchived).catch(() => { /* Nenhum perfil arquivado. */ })
   }, [])
 
@@ -1268,6 +1309,22 @@ export default function App() {
     } catch (error) {
       setFavorites(previousFavorites)
       setNotice({ kind: 'error', message: error instanceof ApiError ? error.message : 'Não consegui atualizar os favoritos.' })
+    }
+  }
+
+  const toggleFlag = async (handle: string) => {
+    const normalized = normalizeHandle(handle)
+    if (!normalized) return
+    const wasFlagged = flagged.includes(normalized)
+    const previousFlagged = flagged
+    setFlagged((current) => wasFlagged
+      ? current.filter((item) => item !== normalized)
+      : [...current, normalized].sort((a, b) => a.localeCompare(b)))
+    try {
+      setFlagged(wasFlagged ? await unflagProfile(normalized) : await flagProfile(normalized))
+    } catch (error) {
+      setFlagged(previousFlagged)
+      setNotice({ kind: 'error', message: error instanceof ApiError ? error.message : 'Não consegui atualizar o alerta.' })
     }
   }
 
@@ -1586,11 +1643,11 @@ export default function App() {
           <div className={view === 'graph' ? 'page-content page-content--graph' : 'page-content'}>
             {notice && <div className={`notice notice--${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>{noticeIcon}<span>{notice.message}</span><button aria-label="Dispensar aviso" onClick={() => setNotice(null)}><X size={14} /></button></div>}
             {view === 'overview' && <Overview latest={latest} previous={previous} account={activeAccount} latestLists={latest ? listsByKey[latest.snapshotKey] : undefined} previousLists={previous ? listsByKey[previous.snapshotKey] : undefined} onGoToHistory={goToHistory} onScan={beginScan} connection={connection} onOpenConnection={openConnection} />}
-            {view === 'profiles' && <ProfilesPage accounts={activeAccounts} snapshots={snapshots} favorites={favorites} archived={archived} onOpenProfile={setAccount} onToggleFavorite={toggleFavorite} onArchive={handleArchive} onOpenArchived={() => setView('archived')} onScan={beginScan} onScanProfile={beginScanFor} connection={connection} onOpenConnection={openConnection} />}
-            {view === 'archived' && <ArchivedPage archived={archived} accounts={accounts} snapshots={snapshots} onUnarchive={handleUnarchive} onBack={() => setView('profiles')} />}
-            {view === 'graph' && <GraphPage accounts={activeAccounts} favorites={favorites.filter((handle) => !archived.includes(handle))} archived={archived} snapshots={snapshots} onScan={beginScan} onScanProfile={beginScanFor} onToggleFavorite={toggleFavorite} onOpenProfile={setAccount} />}
+            {view === 'profiles' && <ProfilesPage accounts={activeAccounts} snapshots={snapshots} favorites={favorites} flagged={flagged} archived={archived} onOpenProfile={setAccount} onToggleFavorite={toggleFavorite} onToggleFlag={toggleFlag} onArchive={handleArchive} onOpenArchived={() => setView('archived')} onScan={beginScan} onScanProfile={beginScanFor} connection={connection} onOpenConnection={openConnection} />}
+            {view === 'archived' && <ArchivedPage archived={archived} flagged={flagged} accounts={accounts} snapshots={snapshots} onUnarchive={handleUnarchive} onBack={() => setView('profiles')} />}
+            {view === 'graph' && <GraphPage accounts={activeAccounts} favorites={favorites.filter((handle) => !archived.includes(handle))} flagged={flagged} archived={archived} snapshots={snapshots} onScan={beginScan} onScanProfile={beginScanFor} onToggleFavorite={toggleFavorite} onToggleFlag={toggleFlag} onOpenProfile={setAccount} />}
             {view === 'history' && <HistoryPage snapshots={activeSnapshots} olderKey={olderKey} newerKey={newerKey} setOlderKey={setOlderKey} setNewerKey={setNewerKey} lists={listsByKey} onOpenSnapshot={openSnapshotLists} onScan={beginScan} />}
-            {view === 'network' && <NetworkPage snapshots={snapshots.filter((snapshot) => !archived.includes(snapshot.accountHandle))} selectedKey={networkSnapshot?.snapshotKey ?? ''} selectedLists={networkSnapshot ? listsByKey[networkSnapshot.snapshotKey] : undefined} favorites={favorites} onToggleFavorite={toggleFavorite} onSelectSnapshot={openSnapshotLists} onBack={() => setNetworkSnapshotKey('')} onScan={beginScan} connection={connection} onOpenConnection={openConnection} />}
+            {view === 'network' && <NetworkPage snapshots={snapshots.filter((snapshot) => !archived.includes(snapshot.accountHandle))} selectedKey={networkSnapshot?.snapshotKey ?? ''} selectedLists={networkSnapshot ? listsByKey[networkSnapshot.snapshotKey] : undefined} favorites={favorites} flagged={flagged} onToggleFavorite={toggleFavorite} onToggleFlag={toggleFlag} onSelectSnapshot={openSnapshotLists} onBack={() => setNetworkSnapshotKey('')} onScan={beginScan} connection={connection} onOpenConnection={openConnection} />}
           </div>
         )}
       </main>

@@ -27,6 +27,7 @@ import {
   Search,
   Star,
   StickyNote,
+  TriangleAlert,
   Waypoints,
   X,
 } from 'lucide-react'
@@ -57,6 +58,7 @@ const FOLLOWING = '#2f6a4a'
 const FOLLOWER = '#b04f3c'
 const MUTUAL = '#b58a4c'
 const INK = '#17181b'
+const ALERT = '#c2410c'
 const MUTED = '#9b9da3'
 const SURFACE = '#fbfbfa'
 const GRID = '#eceef0'
@@ -400,20 +402,24 @@ function endpoint(node: SimNode | string): SimNode | undefined {
 export function GraphPage({
   accounts,
   favorites,
+  flagged,
   archived,
   snapshots,
   onScan,
   onScanProfile,
   onToggleFavorite,
+  onToggleFlag,
   onOpenProfile,
 }: {
   accounts: ProfileAccount[]
   favorites: string[]
+  flagged: string[]
   archived: string[]
   snapshots: unknown[]
   onScan: () => void
   onScanProfile: (handle: string) => void
   onToggleFavorite: (handle: string) => void
+  onToggleFlag: (handle: string) => void
   onOpenProfile: (handle: string) => void
 }) {
   const [data, setData] = useState<GraphData | null>(null)
@@ -475,6 +481,7 @@ export function GraphPage({
   const drawFrameRef = useRef(0)
 
   const favoriteSet = useMemo(() => new Set(favorites), [favorites])
+  const flaggedSet = useMemo(() => new Set(flagged), [flagged])
   const hasData = accounts.length > 0 || favorites.length > 0
   const investigationCenter = investigationAllPairs ? null : (investigationIds.includes(investigationCenterId) ? investigationCenterId : investigationIds[0] ?? null)
   const investigationResult = useMemo(
@@ -1573,6 +1580,33 @@ export function GraphPage({
           drawStar(context, badgeX, badgeY, 3.5 * labelScale * badgeScale, 1.6 * labelScale * badgeScale, '#ffffff')
         }
 
+        if (flaggedSet.has(node.id)) {
+          const badgeX = x - radius * .72
+          const badgeY = y - radius * .72
+          const badgeScale = Math.max(0.62, zoomNodeScale)
+          const badgeRadius = 6 * labelScale * badgeScale
+          const triangleSize = 3.5 * labelScale * badgeScale
+          context.beginPath()
+          context.arc(badgeX, badgeY, badgeRadius, 0, Math.PI * 2)
+          context.fillStyle = ALERT
+          context.fill()
+          context.strokeStyle = SURFACE
+          context.lineWidth = 1.2
+          context.stroke()
+          context.beginPath()
+          context.moveTo(badgeX, badgeY - triangleSize)
+          context.lineTo(badgeX + triangleSize, badgeY + triangleSize * 0.72)
+          context.lineTo(badgeX - triangleSize, badgeY + triangleSize * 0.72)
+          context.closePath()
+          context.fillStyle = '#ffffff'
+          context.fill()
+          context.fillStyle = ALERT
+          context.font = `700 ${Math.max(5, 6.5 * labelScale * badgeScale)}px 'DM Sans Variable', system-ui, sans-serif`
+          context.textAlign = 'center'
+          context.textBaseline = 'middle'
+          context.fillText('!', badgeX, badgeY + triangleSize * 0.16)
+        }
+
         const showLabel = isAnchor || hovered || selected || queryMatch || investigated
         if (showLabel) {
           context.font = `${isAnchor ? '600' : '500'} ${(isAnchor ? 11 : 10) * labelScale}px 'DM Sans Variable', system-ui, sans-serif`
@@ -1599,7 +1633,7 @@ export function GraphPage({
     }
     drawRef.current = draw
     draw()
-  }, [activeClosenessScope, anchorProximity, closenessMode, freeMode, hoverRef, investigationActive, investigationCenter, investigationTargetSet, nodeScale, query, selectedId, size])
+  }, [activeClosenessScope, anchorProximity, closenessMode, flaggedSet, freeMode, hoverRef, investigationActive, investigationCenter, investigationTargetSet, nodeScale, query, selectedId, size])
 
   useEffect(() => {
     if (!filterOpen) return
@@ -1860,6 +1894,7 @@ export function GraphPage({
             <span><i className="graph-edge is-follower" /> seguidor</span>
             <span><i className="graph-edge is-mutual" /> mútuo</span>
             <span><Star size={11} fill="currentColor" /> favorito</span>
+            <span><TriangleAlert size={11} /> alerta</span>
           </div>
           {freeMode && <div className="graph-free-note"><Move size={12} /> Arraste um perfil: as conexões reagem, os acompanhados ficam fixos.</div>}
           {closenessMode && (
@@ -2049,7 +2084,7 @@ export function GraphPage({
           {selectedNode && (
             <aside ref={panelRef} className={`graph-panel ${dossier && dossier.handle === selectedNode.id ? 'has-dossier' : ''}`}>
               <div className="graph-panel__head">
-                <span className="graph-panel__avatar">{selectedNode.id.slice(0, 1).toUpperCase()}</span>
+                <span className="graph-panel__avatar">{selectedNode.id.slice(0, 1).toUpperCase()}{flaggedSet.has(selectedNode.id) && <span className="alert-mark alert-mark--avatar"><TriangleAlert size={11} /></span>}</span>
                 <div>
                   <strong>@{selectedNode.id}</strong>
                   <span>
@@ -2057,8 +2092,15 @@ export function GraphPage({
                     {selectedNode.private && <span className="graph-private-badge"><Lock size={10} /> privado</span>}
                   </span>
                 </div>
+                <button className={`icon-button graph-alert-toggle ${flaggedSet.has(selectedNode.id) ? 'is-alert' : ''}`} onClick={() => onToggleFlag(selectedNode.id)} aria-label={flaggedSet.has(selectedNode.id) ? `Remover alerta de @${selectedNode.id}` : `Sinalizar @${selectedNode.id} para atenção`} title={flaggedSet.has(selectedNode.id) ? 'Remover alerta' : 'Sinalizar para atenção'}>
+                  <TriangleAlert size={15} />
+                </button>
                 <button className="icon-button" aria-label="Fechar detalhes" onClick={() => setSelectedId('')}><X size={15} /></button>
               </div>
+
+              {flaggedSet.has(selectedNode.id) && (
+                <div className="dossier-alert"><TriangleAlert size={13} /><span>Perfil sinalizado para atenção.</span></div>
+              )}
 
               {dossierLoading && <div className="dossier-loading"><span className="spinner spinner--dark" /> Carregando dossiê…</div>}
               {dossierError && <p className="graph-panel__note dossier-error">{dossierError}</p>}

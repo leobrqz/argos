@@ -130,8 +130,24 @@ describe('local archive store', () => {
     expect(store.loadFavorites()).toEqual(['echo'])
   })
 
-  it('caps very large connection sets and reports truncation', () => {
-    const followers = Array.from({ length: 400 }, (_, index) => `perfil${String(index).padStart(3, '0')}`)
+  it('persists alert flags in the graph, dossier and backup', () => {
+    store.saveSnapshot('alpha', {
+      followers: ['bravo'],
+      following: [],
+      sourceFiles: ['varredura ao vivo'],
+    })
+    expect(store.flagProfile('@Bravo')).toEqual(['bravo'])
+    expect(store.getGraph().nodes.find((node) => node.id === 'bravo')).toMatchObject({ flagged: true })
+    expect(store.getDossier('bravo').flagged).toBe(true)
+
+    const backup = store.createBackup()
+    expect(backup.flagged).toEqual(['bravo'])
+    expect(store.unflagProfile('bravo')).toEqual([])
+    store.restoreBackup(backup)
+    expect(store.loadFlagged()).toEqual(['bravo'])
+  })
+
+  it('caps very large connection sets and reports truncation', () => {    const followers = Array.from({ length: 400 }, (_, index) => `perfil${String(index).padStart(3, '0')}`)
     store.saveSnapshot('hub', { followers, following: [], sourceFiles: ['varredura ao vivo'] })
     const graph = store.getGraph()
     expect(graph.stats.connections).toBe(320)

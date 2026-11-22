@@ -720,6 +720,50 @@ a { color: inherit; }
   transition: color .12s ease, background-color .12s ease, border-color .12s ease;
 }
 .profile-archive:hover { border-color: var(--line); background: var(--surface-soft); color: var(--ink-soft); }
+.profile-alert {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted-2);
+  transition: color .12s ease, background-color .12s ease, border-color .12s ease;
+}
+.profile-alert:hover { border-color: #f0d3cb; background: #fdf2ef; color: #b03a2e; }
+.profile-alert.is-active { border-color: #f0d3cb; background: #fdece8; color: #b03a2e; }
+.alert-mark { display: inline-flex; align-items: center; margin-left: 4px; color: #b03a2e; vertical-align: -1px; }
+.alert-mark--avatar {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  display: grid;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  place-items: center;
+  border: 1px solid #f2cfc7;
+  border-radius: 50%;
+  background: #fdece8;
+  color: #b03a2e;
+}
+.profile-card__avatar, .archive-row__avatar, .graph-panel__avatar { position: relative; }
+.icon-button.is-alert { background: #fdece8; color: #b03a2e; }
+.graph-alert-toggle.is-alert { background: #fdece8; color: #b03a2e; }
+.dossier-alert {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid #f0d3cb;
+  border-radius: 8px;
+  background: #fdf2ef;
+  color: #b03a2e;
+  font-size: 10.5px;
+  font-weight: 500;
+}
 .profiles-toolbar {
   display: flex;
   align-items: center;
@@ -1039,6 +1083,19 @@ a { color: inherit; }
 }
 .network-star:hover { background: #fbf6ec; color: var(--gold); }
 .network-star.is-active { color: var(--gold); }
+.network-alert {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-2);
+}
+.network-alert:hover { background: #fdf2ef; color: #b03a2e; }
+.network-alert.is-active { color: #b03a2e; }
 .network-external:hover { background: #f0f0f1; color: var(--ink); }
 .network-empty {
   display: flex;

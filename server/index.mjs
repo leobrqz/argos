@@ -287,6 +287,32 @@ app.delete('/api/favorites/:handle', (request, response) => {
   }
 })
 
+app.get('/api/flagged', (request, response) => {
+  response.json({ flagged: archive.loadFlagged() })
+})
+
+app.put('/api/flagged/:handle', (request, response) => {
+  try {
+    const flagged = archive.flagProfile(request.params.handle)
+    return response.json({ flagged })
+  } catch (error) {
+    return response.status(400).json({
+      error: { code: 'invalid_flag', message: error instanceof Error ? error.message : 'Não consegui sinalizar este perfil.' },
+    })
+  }
+})
+
+app.delete('/api/flagged/:handle', (request, response) => {
+  try {
+    const flagged = archive.unflagProfile(request.params.handle)
+    return response.json({ flagged })
+  } catch (error) {
+    return response.status(500).json({
+      error: { code: 'flag_delete_failed', message: error instanceof Error ? error.message : 'Não consegui remover o alerta deste perfil.' },
+    })
+  }
+})
+
 app.get('/api/archived', (request, response) => {
   response.json({ archived: archive.loadArchived() })
 })

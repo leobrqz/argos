@@ -1584,8 +1584,8 @@ export function GraphPage({
           const badgeX = x - radius * .72
           const badgeY = y - radius * .72
           const badgeScale = Math.max(0.62, zoomNodeScale)
-          const badgeRadius = 6 * labelScale * badgeScale
-          const triangleSize = 3.5 * labelScale * badgeScale
+          const badgeRadius = 7 * labelScale * badgeScale
+          const triangleSize = 4 * labelScale * badgeScale
           context.beginPath()
           context.arc(badgeX, badgeY, badgeRadius, 0, Math.PI * 2)
           context.fillStyle = ALERT
@@ -1613,8 +1613,10 @@ export function GraphPage({
           const text = `@${node.id}`
           const textWidth = context.measureText(text).width
           const padX = 5 * labelScale
-          const labelWidth = textWidth + padX * 2
           const labelHeight = (isAnchor ? 18 : 16) * labelScale
+          const flaggedNode = flaggedSet.has(node.id)
+          const flagSpace = flaggedNode ? labelHeight * 0.72 : 0
+          const labelWidth = textWidth + padX * 2 + flagSpace
           const labelX = x - labelWidth / 2
           const labelY = y + radius + 8
           roundRect(context, labelX, labelY, labelWidth, labelHeight, 5 * labelScale)
@@ -1623,10 +1625,22 @@ export function GraphPage({
           context.strokeStyle = 'rgba(23, 24, 27, .08)'
           context.lineWidth = 1
           context.stroke()
+          if (flaggedNode) {
+            const flagX = labelX + padX + flagSpace * 0.3
+            const flagY = labelY + labelHeight / 2
+            const flagSize = labelHeight * 0.2
+            context.beginPath()
+            context.moveTo(flagX, flagY - flagSize)
+            context.lineTo(flagX + flagSize, flagY + flagSize * 0.8)
+            context.lineTo(flagX - flagSize, flagY + flagSize * 0.8)
+            context.closePath()
+            context.fillStyle = ALERT
+            context.fill()
+          }
           context.fillStyle = INK
           context.textAlign = 'center'
           context.textBaseline = 'middle'
-          context.fillText(text, x, labelY + labelHeight / 2 + .5)
+          context.fillText(text, x + flagSpace / 2, labelY + labelHeight / 2 + .5)
         }
         context.globalAlpha = 1
       }

@@ -66,8 +66,7 @@ async function discoverUserIdByModal(page) {
   return match ? match[1] : null
 }
 
-async function fetchConnectionsPage(page, userId, kind, maxId, { onWait } = {}) {
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
+async function fetchConnectionsPage(page, userId, kind, maxId, { onWait } = {}) {  for (let attempt = 1; attempt <= 3; attempt += 1) {
     const result = await page.evaluate(async ({ userId, kind, maxId, pageSize, appId }) => {
       const params = new URLSearchParams({ count: String(pageSize) })
       if (maxId) params.set('max_id', maxId)
@@ -109,6 +108,20 @@ async function fetchConnectionsPage(page, userId, kind, maxId, { onWait } = {}) 
   }
 
   throw new ScanError('instagram_error', 'Não consegui ler a lista de conexões do Instagram.')
+}
+
+async function readProfileCounts(page) {
+  return page.evaluate(() => {
+    const description = document.querySelector('meta[property="og:description"]')?.getAttribute('content') ?? ''
+    const toNumber = (value) => {
+      if (!value) return null
+      const parsed = Number(value.replace(/[.,\s]/g, ''))
+      return Number.isFinite(parsed) ? parsed : null
+    }
+    const followers = description.match(/([\d.,]+)\s*(?:Followers|seguidores)/i)
+    const following = description.match(/([\d.,]+)\s*(?:Following|seguindo)/i)
+    return { followers: toNumber(followers?.[1]), following: toNumber(following?.[1]) }
+  }).catch(() => ({ followers: null, following: null }))
 }
 
 export async function scanInstagram({ username, limit, cookies, onProgress, headless = process.env.ARGOS_HEADLESS !== '0' && process.env.FIO_HEADLESS !== '0' }) {
@@ -175,7 +188,7 @@ export async function scanInstagram({ username, limit, cookies, onProgress, head
 
       const fallbackId = await discoverUserIdByModal(page)
       if (fallbackId) {
-        profileUser = { id: fallbackId, username, isPrivate: false }
+        profileUser = { id: fallbackId, username, isPrivate: false, followerCount: null, followingCount: null }
       }
     }
 
@@ -189,27 +202,55 @@ export async function scanInstagram({ username, limit, cookies, onProgress, head
 
     const userId = profileUser.id
     const pageSleep = () => sleep(1100 + Math.floor(Math.random() * 700))
+    const pageCounts = await readProfileCounts(page)
+    const expectedFollowers = Number.isFinite(profileUser.followerCount) ? Number(profileUser.followerCount) : pageCounts.followers
+    const expectedFollowing = Number.isFinite(profileUser.followingCount) ? Number(profileUser.followingCount) : pageCounts.following
+
+    const collectComplete = async (kind, expected, label, otherCount = 0) => {
+      const merged = new Set()
+      let truncated = false
+      let limitedByInstagram = false
+      const report = (value, message) => emit(
+        onProgress,
+        kind,
+        kind === 'followers' ? value : otherCount,
+        kind === 'following' ? value : otherCount,
+        message,
+      )
+
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        if (attempt > 0) {
+          report(merged.size, `Completando a lista de ${label}…`)
+          await sleep(2500 + Math.floor(Math.random() * 1500))
+        }
+        const result = await collectConnections({
+          limit,
+          sleep: pageSleep,
+          fetchPage: (maxId) => fetchConnectionsPage(page, userId, kind, maxId, {
+            onWait: (waitMs, message) => report(merged.size, message),
+          }),
+          onProgress: ({ loaded }) => report(Math.min(expected ?? limit, merged.size + loaded), `Lendo a lista de ${label}…`),
+        })
+        for (const username of result.usernames) merged.add(username)
+        truncated ||= result.truncated
+        limitedByInstagram ||= result.limitedByInstagram
+        if (truncated || limitedByInstagram || expected === null || merged.size >= expected) break
+      }
+
+      return {
+        usernames: [...merged].sort((a, b) => a.localeCompare(b)),
+        truncated: truncated || (expected !== null && merged.size < expected),
+        limitedByInstagram,
+        expected,
+      }
+    }
 
     emit(onProgress, 'followers', 0, 0, 'Lendo a lista de seguidores…')
-    const followers = await collectConnections({
-      limit,
-      sleep: pageSleep,
-      fetchPage: (maxId) => fetchConnectionsPage(page, userId, 'followers', maxId, {
-        onWait: (waitMs, message) => emit(onProgress, 'followers', 0, 0, message),
-      }),
-      onProgress: ({ loaded }) => emit(onProgress, 'followers', loaded, 0, 'Lendo a lista de seguidores…'),
-    })
+    const followers = await collectComplete('followers', expectedFollowers, 'seguidores')
 
     await sleep(2000)
     emit(onProgress, 'following', followers.usernames.length, 0, 'Lendo a lista de quem o perfil segue…')
-    const following = await collectConnections({
-      limit,
-      sleep: pageSleep,
-      fetchPage: (maxId) => fetchConnectionsPage(page, userId, 'following', maxId, {
-        onWait: (waitMs, message) => emit(onProgress, 'following', followers.usernames.length, 0, message),
-      }),
-      onProgress: ({ loaded }) => emit(onProgress, 'following', followers.usernames.length, loaded, 'Lendo a lista de quem o perfil segue…'),
-    })
+    const following = await collectComplete('following', expectedFollowing, 'seguindo', followers.usernames.length)
 
     emit(onProgress, 'finishing', followers.usernames.length, following.usernames.length, 'Salvando as listas…')
 
@@ -218,6 +259,8 @@ export async function scanInstagram({ username, limit, cookies, onProgress, head
         username: profileUser.username || username,
         userId,
         isPrivate: Boolean(profileUser.isPrivate),
+        followersCount: expectedFollowers,
+        followingCount: expectedFollowing,
       },
       followers: followers.usernames,
       following: following.usernames,

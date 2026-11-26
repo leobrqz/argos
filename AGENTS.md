@@ -50,7 +50,8 @@ curl -s http://127.0.0.1:8787/api/connection
    - `202 { jobId, job }`; `409 scan_busy` se já houver scan; `400 invalid_username`; `401 no_session`.
 2. `GET /api/scan/:jobId` a cada ~2 s até `status` virar `done` ou `error`.
    - `job`: `{ id, username, status: "running"|"done"|"error", progress: { stage, followers, following, message }, result?, error? }`.
-   - `result`: `{ profile: { username, userId, isPrivate }, followers: string[], following: string[], truncated, limitedByInstagram, scannedAt, durationMs }`.
+   - `result`: `{ profile: { username, userId, isPrivate, followersCount, followingCount }, followers: string[], following: string[], truncated, limitedByInstagram, scannedAt, durationMs }`.
+   - O servidor repete a coleta quando o Instagram devolve menos perfis que o total do perfil; se continuar faltando, marca `truncated: true` (lista parcial) em vez de gerar diferenças falsas.
    - Jobs vivem em memória por 30 min. Se a API reiniciar no meio, o job some (`404 job_not_found`) — trate como falha e tente de novo.
 3. **O scan não salva sozinho.** Persista com `POST /api/archive/snapshots`:
 

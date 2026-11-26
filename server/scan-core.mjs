@@ -59,8 +59,8 @@ export function extractProfileUser(payload, targetUsername) {
         id: String(pk),
         username,
         isPrivate: Boolean(node.is_private),
-        followerCount: node.edge_followed_by?.count ?? null,
-        followingCount: node.edge_follow?.count ?? null,
+        followerCount: node.edge_followed_by?.count ?? node.follower_count ?? node.followers_count ?? null,
+        followingCount: node.edge_follow?.count ?? node.following_count ?? null,
       }
     }
 

@@ -649,7 +649,7 @@ function Overview({
         </article>
       </div>
       {(latest.truncated || latest.limitedByInstagram) && (
-        <div className="scan-limit-note"><Info size={15} /><div><strong>Listas parciais</strong><p>{latest.limitedByInstagram ? 'O Instagram limitou quantos perfis desta conta podem ser vistos.' : 'O limite escolhido por lista foi atingido.'} Aumente o limite na próxima verificação.</p></div></div>
+        <div className="scan-limit-note"><Info size={15} /><div><strong>Listas parciais</strong><p>{latest.limitedByInstagram ? 'O Instagram limitou quantos perfis desta conta podem ser vistos.' : 'O Instagram não devolveu todos os perfis desta conta ou o limite escolhido foi atingido.'} Tente verificar de novo ou aumente o limite.</p></div></div>
       )}
       <SnapshotComparison current={latest} previous={previous} currentLists={latestLists} previousLists={previousLists} onGoToHistory={onGoToHistory} />
     </div>

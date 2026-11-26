@@ -22,6 +22,8 @@ export type ScanResult = {
     username: string
     userId: string
     isPrivate: boolean
+    followersCount?: number | null
+    followingCount?: number | null
   }
   followers: string[]
   following: string[]

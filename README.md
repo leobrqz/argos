@@ -47,7 +47,7 @@ A sessão é lida localmente. A sessão manual fica em `data/session.json`; o pe
 
 Perfis públicos funcionam sem seguir a conta. Perfis privados só podem ser lidos se a conta conectada já seguir o perfil. Se um perfil privado não puder ser lido, use **Adicionar sem verificar** no diálogo de verificação: ele entra em Perfis e no Grafo como perfil acompanhado, com um aviso de privado e sem seguidores/seguindo; uma verificação futura bem-sucedida importa os dados e remove o aviso. O Instagram também pode limitar listas muito grandes; nesse caso a verificação é salva como parcial e o painel avisa.
 
-O Argos não publica nada, não envia mensagens e não executa ações no perfil. A automação roda em um Firefox local controlado pelo Playwright. Use com moderação: leituras muito frequentes podem ser temporariamente bloqueadas pelo Instagram.
+O Argos não publica nada, não envia mensagens e não executa ações no perfil. A automação roda em um Firefox local controlado pelo Playwright. Use com moderação: leituras muito frequentes podem ser temporariamente bloqueadas pelo Instagram. Quando o Instagram devolve uma lista incompleta, a verificação repete a leitura e junta os resultados; se ainda faltar gente em relação ao total do perfil, o snapshot é marcado como parcial em vez de gerar mudanças falsas.
 
 ## Grafo de relações
 

@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
-import type { FormEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react'
 import {
   CalendarClock,
   Check,
+  ChevronDown,
   ChevronRight,
   CircleAlert,
   CircleCheck,
@@ -16,6 +17,7 @@ import {
   Plus,
   RefreshCw,
   Send,
+  Star,
   Trash2,
   TriangleAlert,
   Webhook as WebhookIcon,
@@ -183,7 +185,7 @@ function itemSummaryText(summary: SweepItemSummary): string {
   return lines.join('\n')
 }
 
-export function SweepsPage() {
+export function SweepsPage({ profiles = [], favorites = [] }: { profiles?: string[]; favorites?: string[] }) {
   const [sweeps, setSweeps] = useState<Sweep[]>([])
   const [runs, setRuns] = useState<SweepRun[]>([])
   const [webhooks, setWebhooks] = useState<Webhook[]>([])
@@ -531,15 +533,127 @@ export function SweepsPage() {
         </div>
       </section>
 
-      {editor && <SweepEditor sweep={editor.sweep} saving={saving} onClose={() => setEditor(null)} onSave={handleSaveSweep} />}
+      {editor && <SweepEditor sweep={editor.sweep} profiles={profiles} favorites={favorites} saving={saving} onClose={() => setEditor(null)} onSave={handleSaveSweep} />}
       {hookEditor && <WebhookEditor webhook={hookEditor.webhook} saving={saving} onClose={() => setHookEditor(null)} onSave={handleSaveHook} />}
       {detail && <RunDetail run={detail} onClose={() => setDetail(null)} onCancel={() => { void handleCancelRun(detail) }} onCopy={() => { void handleCopyRun(detail) }} busy={busy === `cancel:${detail.id}`} />}
     </div>
   )
 }
 
-function SweepEditor({ sweep, saving, onClose, onSave }: {
+function HandleCombobox({ value, onChange, profiles, favorites, ariaLabel }: {
+  value: string
+  onChange: (value: string) => void
+  profiles: string[]
+  favorites: string[]
+  ariaLabel: string
+}) {
+  const [open, setOpen] = useState(false)
+  const [highlighted, setHighlighted] = useState(0)
+  const wrapperRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const listId = useId()
+  const favoriteSet = useMemo(() => new Set(favorites), [favorites])
+  const query = value.trim().replace(/^@+/, '').toLowerCase()
+  const options = useMemo(() => (
+    profiles
+      .filter((handle) => !query || handle.toLowerCase().includes(query))
+      .sort((a, b) => {
+        const favoriteA = favoriteSet.has(a) ? 0 : 1
+        const favoriteB = favoriteSet.has(b) ? 0 : 1
+        return favoriteA - favoriteB || a.localeCompare(b)
+      })
+      .slice(0, 10)
+  ), [favoriteSet, profiles, query])
+
+  useEffect(() => { setHighlighted(0) }, [open, query])
+  useEffect(() => {
+    if (!open) return
+    const close = (event: PointerEvent) => {
+      if (wrapperRef.current && event.target instanceof Node && !wrapperRef.current.contains(event.target)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', close)
+    return () => document.removeEventListener('pointerdown', close)
+  }, [open])
+
+  const choose = (handle: string) => {
+    onChange(handle)
+    setOpen(false)
+    inputRef.current?.focus()
+  }
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      if (!open) setOpen(true)
+      else setHighlighted((current) => Math.min(options.length - 1, current + 1))
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      setHighlighted((current) => Math.max(0, current - 1))
+    } else if (event.key === 'Enter' && open && options[highlighted]) {
+      event.preventDefault()
+      choose(options[highlighted])
+    } else if (event.key === 'Escape') {
+      setOpen(false)
+    }
+  }
+
+  return (
+    <div className="handle-combo" ref={wrapperRef}>
+      <span className="handle-combo__at">@</span>
+      <input
+        ref={inputRef}
+        value={value}
+        onChange={(event) => { onChange(event.target.value); setOpen(true) }}
+        onFocus={() => setOpen(true)}
+        onKeyDown={handleKeyDown}
+        placeholder="perfil"
+        aria-label={ariaLabel}
+        role="combobox"
+        aria-expanded={open}
+        aria-controls={listId}
+        aria-autocomplete="list"
+        aria-haspopup="listbox"
+        aria-activedescendant={open && options[highlighted] ? `${listId}-${highlighted}` : undefined}
+        autoComplete="off"
+      />
+      <button type="button" className="handle-combo__toggle" onMouseDown={(event) => event.preventDefault()} onClick={() => { setOpen((current) => !current); inputRef.current?.focus() }} aria-label="Mostrar perfis acompanhados" tabIndex={-1}>
+        <ChevronDown size={13} />
+      </button>
+      {open && (
+        <div className="handle-combo__menu" id={listId} role="listbox" aria-label="Perfis acompanhados">
+          {options.length === 0 ? (
+            <p className="handle-combo__empty">Nenhum perfil acompanhado com esse nome. Digite o @ completo para usar outro perfil.</p>
+          ) : (
+            <>
+              {query === '' && <span className="handle-combo__label">Perfis acompanhados</span>}
+              {options.map((handle, index) => (
+                <button
+                  type="button"
+                  role="option"
+                  id={`${listId}-${index}`}
+                  aria-selected={index === highlighted}
+                  className={`handle-combo__option ${index === highlighted ? 'is-active' : ''}`}
+                  key={handle}
+                  onMouseEnter={() => setHighlighted(index)}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => choose(handle)}
+                >
+                  <span>@{handle}</span>
+                  {favoriteSet.has(handle) && <Star size={11} fill="currentColor" aria-label="Favorito" />}
+                </button>
+              ))}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function SweepEditor({ sweep, profiles, favorites, saving, onClose, onSave }: {
   sweep?: Sweep
+  profiles: string[]
+  favorites: string[]
   saving: boolean
   onClose: () => void
   onSave: (input: SweepInput) => Promise<void>
@@ -641,7 +755,13 @@ function SweepEditor({ sweep, saving, onClose, onSave }: {
               <div className="sweep-item-rows">
                 {sorted.map((item) => (
                   <div className="sweep-item-row" key={item.key}>
-                    <label className="sweep-item-row__handle"><span>@</span><input value={item.handle} onChange={(event) => updateItem(item.key, { handle: event.target.value })} placeholder="perfil" aria-label="Perfil" /></label>
+                    <HandleCombobox
+                      value={item.handle}
+                      onChange={(handle) => updateItem(item.key, { handle })}
+                      profiles={profiles}
+                      favorites={favorites}
+                      ariaLabel="Perfil"
+                    />
                     <input type="time" value={item.time} onChange={(event) => updateItem(item.key, { time: event.target.value })} aria-label="Horário" className="sweep-item-row__time" />
                     <select value={item.limit} onChange={(event) => updateItem(item.key, { limit: Number(event.target.value) })} aria-label="Limite" className="sweep-item-row__limit">
                       <option value={1000}>1.000</option>

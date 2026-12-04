@@ -51,7 +51,7 @@ O Argos não publica nada, não envia mensagens e não executa ações no perfil
 
 ## Varreduras agendadas
 
-A página **Varreduras** monta roteiros com nome, repetição e vários perfis, cada um com seu horário. A varredura começa no horário do primeiro item e termina depois que o último item roda; itens no meio esperam a hora certa. A repetição pode ser **uma vez**, **todos os dias** ou **em dias da semana escolhidos**, sempre no fuso deste computador.
+A página **Varreduras** monta roteiros com nome, repetição e vários perfis, cada um com seu horário. A varredura começa no horário do primeiro item e termina depois que o último item roda; itens no meio esperam a hora certa. A repetição pode ser **uma vez**, **todos os dias** ou **em dias da semana escolhidos**, sempre no fuso deste computador. No campo de perfil, dá para digitar um `@` livre ou escolher um dos **perfis já acompanhados** no dropdown (favoritos aparecem primeiro).
 
 - **Executar** roda o roteiro inteiro na hora; **Pausar** mantém tudo salvo sem disparar.
 - Cada execução guarda, por perfil, as contagens antes/depois e as listas de novos e perdidos seguidores, seguindo e mútuos, além de erros e listas parciais.

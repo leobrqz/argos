@@ -1651,7 +1651,7 @@ export default function App() {
             {view === 'archived' && <ArchivedPage archived={archived} flagged={flagged} accounts={accounts} snapshots={snapshots} onUnarchive={handleUnarchive} onBack={() => setView('profiles')} />}
             {view === 'graph' && <GraphPage accounts={activeAccounts} favorites={favorites.filter((handle) => !archived.includes(handle))} flagged={flagged} archived={archived} snapshots={snapshots} onScan={beginScan} onScanProfile={beginScanFor} onToggleFavorite={toggleFavorite} onToggleFlag={toggleFlag} onOpenProfile={setAccount} />}
             {view === 'history' && <HistoryPage snapshots={activeSnapshots} olderKey={olderKey} newerKey={newerKey} setOlderKey={setOlderKey} setNewerKey={setNewerKey} lists={listsByKey} onOpenSnapshot={openSnapshotLists} onScan={beginScan} />}
-            {view === 'sweeps' && <SweepsPage />}
+            {view === 'sweeps' && <SweepsPage profiles={activeAccounts.map((account) => account.handle)} favorites={favorites.filter((handle) => !archived.includes(handle))} />}
             {view === 'network' && <NetworkPage snapshots={snapshots.filter((snapshot) => !archived.includes(snapshot.accountHandle))} selectedKey={networkSnapshot?.snapshotKey ?? ''} selectedLists={networkSnapshot ? listsByKey[networkSnapshot.snapshotKey] : undefined} favorites={favorites} flagged={flagged} onToggleFavorite={toggleFavorite} onToggleFlag={toggleFlag} onSelectSnapshot={openSnapshotLists} onBack={() => setNetworkSnapshotKey('')} onScan={beginScan} connection={connection} onOpenConnection={openConnection} />}
           </div>
         )}

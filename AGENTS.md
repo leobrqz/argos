@@ -156,7 +156,7 @@ No Grafo:
 - **Investigar**: o botão liga/desliga o recorte; a seta abre a configuração (2+ perfis, modo estrela ou todos os pares, passos). **Sair** restaura o grafo.
 - **Arrasto livre**: física só durante o arrasto; posições ficam salvas.
 - **Alerta**: o triângulo vermelho marca perfis para atenção. Ligue/desligue no card em **Perfis**, na lista de **Listas** ou no painel do **Grafo**; o sinal aparece no avatar e no nó do grafo. O alerta fica salvo no banco e entra no backup.
-- **Varreduras**: roteiros com nome, repetição (uma vez/diária/semanal), itens com @ e horário. O botão **Executar** roda na hora; a seção de execuções mostra diffs por perfil; **Webhooks dos agentes** entrega `started`/`error`/`finished` para OpenCode, Codex ou qualquer URL.
+- **Varreduras**: roteiros com nome, repetição (uma vez/diária/semanal), itens com @ e horário. O campo de perfil aceita @ livre e sugere os perfis acompanhados (favoritos primeiro). O botão **Executar** roda na hora; a seção de execuções mostra diffs por perfil; **Webhooks dos agentes** entrega `started`/`error`/`finished` para OpenCode, Codex ou qualquer URL.
 - Clicar num nó abre o dossiê.
 
 Chaves de `localStorage` (preserve): `argos.activeHandle`, `argos.graph.freeMode`, `argos.graph.positions.v1`, `argos.graph.nodeScale.v1`, `argos.graph.closeness.v1`, `argos.graph.closenessScope.v1`, `argos.graph.globalFilters.v1`, `argos.graph.nodeFilters.v1`.

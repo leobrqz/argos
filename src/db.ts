@@ -35,6 +35,7 @@ export type ArchiveBackup = {
   lists: SnapshotLists[]
   favorites?: string[]
   flagged?: string[]
+  alerts?: Array<{ handle: string; level: string; reason: string; createdAt?: number; updatedAt?: number }>
   archived?: string[]
   notes?: Array<{ handle: string; note: string; tags: string[]; updatedAt: number }>
   manualProfiles?: Array<{ handle: string; private: boolean; createdAt: number }>
@@ -49,6 +50,18 @@ export type ArchiveBackup = {
 }
 
 export type GraphNodeKind = 'tracked' | 'favorite' | 'connection'
+export type AlertLevel = 'attention' | 'danger'
+
+export type GraphCommunity = {
+  id: string
+  color: string
+  size: number
+  label: string
+  anchors: string[]
+  trackedCount: number
+  connectionCount: number
+  members: Array<{ id: string; kind: GraphNodeKind; degree: number }>
+}
 
 export type ClosenessTier = 'intimo' | 'proximo' | 'conhecido' | 'distante' | 'passageiro'
 
@@ -103,6 +116,9 @@ export type GraphNode = {
   manual?: boolean
   private?: boolean
   flagged?: boolean
+  alertLevel?: AlertLevel | null
+  communityId?: string | null
+  communityColor?: string | null
   hasData?: boolean
   closeness?: GraphCloseness | null
 }
@@ -140,6 +156,7 @@ export type Dossier = {
   manual: boolean
   private: boolean
   flagged: boolean
+  alert: { level: AlertLevel; reason: string; updatedAt: number } | null
   hasData: boolean
   followersCount: number | null
   followingCount: number | null
@@ -172,6 +189,7 @@ export type GraphEdge = {
 export type GraphData = {
   nodes: GraphNode[]
   edges: GraphEdge[]
+  communities?: GraphCommunity[]
   stats: {
     tracked: number
     favorites: number

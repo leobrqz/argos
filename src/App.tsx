@@ -14,6 +14,7 @@ import {
   ChevronRight,
   CircleHelp,
   Download,
+  GitCompareArrows,
   HardDrive,
   History,
   Info,
@@ -23,6 +24,7 @@ import {
   PlugZap,
   Plus,
   RefreshCw,
+  Rss,
   ScanLine,
   Search,
   ShieldCheck,
@@ -60,6 +62,9 @@ import { normalizeHandle } from './relationships'
 import { compareSnapshots } from './diff'
 import { GraphPage } from './GraphPage'
 import { SweepsPage } from './SweepsPage'
+import { ActivityPage } from './ActivityPage'
+import { ComparePage } from './ComparePage'
+import { AlertsPage } from './AlertsPage'
 import {
   ApiError,
   clearManualConnection,
@@ -72,7 +77,7 @@ import {
   type ScanProgress,
 } from './api'
 
-type View = 'overview' | 'profiles' | 'archived' | 'graph' | 'history' | 'sweeps' | 'network'
+type View = 'overview' | 'profiles' | 'archived' | 'graph' | 'history' | 'activity' | 'compare' | 'alerts' | 'sweeps' | 'network'
 type Notice = { kind: 'success' | 'error' | 'info'; message: string }
 const numberFormatter = new Intl.NumberFormat('pt-BR')
 const initialProgress: ScanProgress = { stage: 'starting', followers: 0, following: 0, message: 'Preparando a verificação…' }
@@ -1238,18 +1243,21 @@ export default function App() {
   const latest = activeSnapshots[0]
   const previous = activeSnapshots[1]
   const networkSnapshot = networkSnapshotKey ? activeSnapshots.find((snapshot) => snapshot.snapshotKey === networkSnapshotKey) : undefined
-  const pageTitle = view === 'overview' ? 'Painel' : view === 'profiles' ? 'Perfis' : view === 'archived' ? 'Arquivados' : view === 'graph' ? 'Grafo' : view === 'history' ? 'Histórico' : view === 'sweeps' ? 'Varreduras' : 'Listas'
+  const pageTitle = view === 'overview' ? 'Painel' : view === 'profiles' ? 'Perfis' : view === 'archived' ? 'Arquivados' : view === 'graph' ? 'Grafo' : view === 'history' ? 'Histórico' : view === 'activity' ? 'Atividade' : view === 'compare' ? 'Comparar' : view === 'alerts' ? 'Alertas' : view === 'sweeps' ? 'Varreduras' : 'Listas'
   const topbarContext = view === 'profiles'
     ? `${count(activeAccounts.length)} ${activeAccounts.length === 1 ? 'acompanhado' : 'acompanhados'}`
     : view === 'archived' ? `${count(archived.length)} ${archived.length === 1 ? 'arquivado' : 'arquivados'}`
       : view === 'graph' ? 'Relações entre perfis'
-        : view === 'sweeps' ? 'Agendamentos e execuções'
-          : activeHandle ? `@${activeHandle}` : ''
+        : view === 'activity' ? 'Mudanças entre verificações'
+          : view === 'compare' ? 'Audiências lado a lado'
+            : view === 'alerts' ? `${count(flagged.length)} ${flagged.length === 1 ? 'sinalizado' : 'sinalizados'}`
+              : view === 'sweeps' ? 'Agendamentos e execuções'
+                : activeHandle ? `@${activeHandle}` : ''
 
   useEffect(() => {
     const historyNewer = activeSnapshots.find((snapshot) => snapshot.snapshotKey === newerKey) ?? activeSnapshots[0]
     const historyOlder = activeSnapshots.find((snapshot) => snapshot.snapshotKey === olderKey) ?? activeSnapshots[1]
-    const keys = view === 'profiles' || view === 'graph' || view === 'sweeps'
+    const keys = view === 'profiles' || view === 'graph' || view === 'sweeps' || view === 'activity' || view === 'compare' || view === 'alerts'
       ? []
       : view === 'history'
         ? [historyOlder?.snapshotKey, historyNewer?.snapshotKey]
@@ -1329,6 +1337,10 @@ export default function App() {
       setFlagged(previousFlagged)
       setNotice({ kind: 'error', message: error instanceof ApiError ? error.message : 'Não consegui atualizar o alerta.' })
     }
+  }
+
+  const reloadFlags = async () => {
+    try { setFlagged(await loadFlagged()) } catch { /* o painel de alertas continua com os dados locais */ }
   }
 
   const handleArchive = async (handle: string) => {
@@ -1624,6 +1636,9 @@ export default function App() {
           <button className={`nav-link ${view === 'profiles' || view === 'archived' ? 'is-active' : ''}`} onClick={() => setView('profiles')}><Users size={16} /><span>Perfis</span></button>
           <button className={`nav-link ${view === 'graph' ? 'is-active' : ''}`} onClick={() => setView('graph')}><Network size={16} /><span>Grafo</span></button>
           <button className={`nav-link ${view === 'history' ? 'is-active' : ''}`} onClick={goToHistory}><History size={16} /><span>Histórico</span>{activeSnapshots.length > 0 && <span className="nav-count">{count(activeSnapshots.length)}</span>}</button>
+          <button className={`nav-link ${view === 'activity' ? 'is-active' : ''}`} onClick={() => setView('activity')}><Rss size={16} /><span>Atividade</span></button>
+          <button className={`nav-link ${view === 'compare' ? 'is-active' : ''}`} onClick={() => setView('compare')}><GitCompareArrows size={16} /><span>Comparar</span></button>
+          <button className={`nav-link ${view === 'alerts' ? 'is-active' : ''}`} onClick={() => setView('alerts')}><TriangleAlert size={16} /><span>Alertas</span>{flagged.length > 0 && <span className="nav-count">{count(flagged.length)}</span>}</button>
           <button className={`nav-link ${view === 'sweeps' ? 'is-active' : ''}`} onClick={() => setView('sweeps')}><CalendarClock size={16} /><span>Varreduras</span></button>
           <button className={`nav-link ${view === 'network' ? 'is-active' : ''}`} onClick={goToNetwork}><UsersRound size={16} /><span>Listas</span></button>
         </nav>
@@ -1651,6 +1666,9 @@ export default function App() {
             {view === 'archived' && <ArchivedPage archived={archived} flagged={flagged} accounts={accounts} snapshots={snapshots} onUnarchive={handleUnarchive} onBack={() => setView('profiles')} />}
             {view === 'graph' && <GraphPage accounts={activeAccounts} favorites={favorites.filter((handle) => !archived.includes(handle))} flagged={flagged} archived={archived} snapshots={snapshots} onScan={beginScan} onScanProfile={beginScanFor} onToggleFavorite={toggleFavorite} onToggleFlag={toggleFlag} onOpenProfile={setAccount} />}
             {view === 'history' && <HistoryPage snapshots={activeSnapshots} olderKey={olderKey} newerKey={newerKey} setOlderKey={setOlderKey} setNewerKey={setNewerKey} lists={listsByKey} onOpenSnapshot={openSnapshotLists} onScan={beginScan} />}
+            {view === 'activity' && <ActivityPage accounts={activeAccounts.map((account) => account.handle)} onOpenProfile={setAccount} />}
+            {view === 'compare' && <ComparePage accounts={activeAccounts.map((account) => account.handle)} favorites={favorites.filter((handle) => !archived.includes(handle))} />}
+            {view === 'alerts' && <AlertsPage accounts={activeAccounts.map((account) => account.handle)} onFlagsChanged={reloadFlags} />}
             {view === 'sweeps' && <SweepsPage profiles={activeAccounts.map((account) => account.handle)} favorites={favorites.filter((handle) => !archived.includes(handle))} />}
             {view === 'network' && <NetworkPage snapshots={snapshots.filter((snapshot) => !archived.includes(snapshot.accountHandle))} selectedKey={networkSnapshot?.snapshotKey ?? ''} selectedLists={networkSnapshot ? listsByKey[networkSnapshot.snapshotKey] : undefined} favorites={favorites} flagged={flagged} onToggleFavorite={toggleFavorite} onToggleFlag={toggleFlag} onSelectSnapshot={openSnapshotLists} onBack={() => setNetworkSnapshotKey('')} onScan={beginScan} connection={connection} onOpenConnection={openConnection} />}
           </div>

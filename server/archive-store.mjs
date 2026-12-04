@@ -4,6 +4,9 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { normalizeUsername } from './scan-core.mjs'
 import { nextOccurrence, normalizeSweepInput } from './sweep-core.mjs'
+import { ACTIVITY_TYPES, buildActivityFeed } from './activity-core.mjs'
+import { buildComparison } from './compare-core.mjs'
+import { detectCommunities } from './community-core.mjs'
 
 export const DEFAULT_DB_FILE = path.join(process.cwd(), 'data', 'argos.db')
 export const BACKUP_FORMAT = 'argos-local-backup'
@@ -90,7 +93,10 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     );
     CREATE TABLE IF NOT EXISTS flagged_profiles (
       handle TEXT PRIMARY KEY,
-      created_at INTEGER NOT NULL
+      level TEXT NOT NULL DEFAULT 'attention',
+      reason TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER
     );
     CREATE TABLE IF NOT EXISTS archived_profiles (
       handle TEXT PRIMARY KEY,
@@ -173,6 +179,12 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     );
   `)
 
+  const flaggedColumns = db.prepare('PRAGMA table_info(flagged_profiles)').all().map((column) => column.name)
+  if (!flaggedColumns.includes('level')) db.exec("ALTER TABLE flagged_profiles ADD COLUMN level TEXT NOT NULL DEFAULT 'attention'")
+  if (!flaggedColumns.includes('reason')) db.exec('ALTER TABLE flagged_profiles ADD COLUMN reason TEXT')
+  if (!flaggedColumns.includes('updated_at')) db.exec('ALTER TABLE flagged_profiles ADD COLUMN updated_at INTEGER')
+  db.exec('UPDATE flagged_profiles SET updated_at = created_at WHERE updated_at IS NULL')
+
   const selectAccount = db.prepare('SELECT handle, created_at FROM accounts WHERE handle = ?')
   const insertAccount = db.prepare('INSERT INTO accounts (handle, created_at) VALUES (?, ?) ON CONFLICT(handle) DO NOTHING')
   const selectPrevious = db.prepare('SELECT MAX(captured_at) AS captured_at FROM snapshots WHERE account_handle = ?')
@@ -198,8 +210,12 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
   const selectFavorites = db.prepare('SELECT handle FROM favorites ORDER BY handle ASC')
   const insertFavorite = db.prepare('INSERT INTO favorites (handle, created_at) VALUES (?, ?) ON CONFLICT(handle) DO NOTHING')
   const deleteFavorite = db.prepare('DELETE FROM favorites WHERE handle = ?')
-  const selectFlagged = db.prepare('SELECT handle FROM flagged_profiles ORDER BY handle ASC')
-  const insertFlagged = db.prepare('INSERT INTO flagged_profiles (handle, created_at) VALUES (?, ?) ON CONFLICT(handle) DO NOTHING')
+  const selectFlagged = db.prepare('SELECT handle, level, reason, created_at, updated_at FROM flagged_profiles ORDER BY updated_at DESC, handle ASC')
+  const selectAlert = db.prepare('SELECT handle, level, reason, created_at, updated_at FROM flagged_profiles WHERE handle = ?')
+  const insertFlagged = db.prepare(`
+    INSERT INTO flagged_profiles (handle, level, reason, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(handle) DO UPDATE SET level = excluded.level, reason = excluded.reason, updated_at = excluded.updated_at
+  `)
   const deleteFlagged = db.prepare('DELETE FROM flagged_profiles WHERE handle = ?')
   const selectArchived = db.prepare('SELECT handle FROM archived_profiles ORDER BY archived_at DESC, handle ASC')
   const insertArchived = db.prepare('INSERT INTO archived_profiles (handle, archived_at) VALUES (?, ?) ON CONFLICT(handle) DO NOTHING')
@@ -261,17 +277,20 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
   const deleteWebhookRow = db.prepare('DELETE FROM webhooks WHERE id = ?')
   const updateWebhookDelivery = db.prepare('UPDATE webhooks SET last_delivery_at = ?, last_status = ?, last_error = ? WHERE id = ?')
   const selectLatestSnapshot = db.prepare('SELECT * FROM snapshots WHERE account_handle = ? ORDER BY captured_at DESC LIMIT 1')
+  const selectLatestCompleteSnapshot = db.prepare('SELECT * FROM snapshots WHERE account_handle = ? AND truncated = 0 AND limited_by_instagram = 0 ORDER BY captured_at DESC LIMIT 1')
   const selectMeta = db.prepare('SELECT value FROM meta WHERE key = ?')
   const upsertMeta = db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
   const edgeCache = new Map()
   let graphCache = null
   let historyCache = null
+  let activityCache = null
   const MAX_GRAPH_CONNECTIONS = 320
   const DAY_MS = 24 * 60 * 60 * 1000
 
   function invalidateCaches() {
     graphCache = null
     historyCache = null
+    activityCache = null
   }
 
   function loadAccountData() {
@@ -318,16 +337,51 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     return loadFavorites()
   }
 
+  function rowToAlert(row) {
+    return {
+      handle: row.handle,
+      level: row.level === 'danger' ? 'danger' : 'attention',
+      reason: row.reason ?? '',
+      createdAt: Number(row.created_at),
+      updatedAt: Number(row.updated_at ?? row.created_at),
+    }
+  }
+
+  function enrichAlert(row) {
+    const snapshot = selectLatestSnapshot.get(row.handle)
+    return {
+      ...rowToAlert(row),
+      followersCount: snapshot ? Number(snapshot.followers_count) : null,
+      followingCount: snapshot ? Number(snapshot.following_count) : null,
+      capturedAt: snapshot ? Number(snapshot.captured_at) : null,
+      notes: loadNotesFor(row.handle),
+    }
+  }
+
   function loadFlagged() {
     return selectFlagged.all().map((row) => row.handle)
   }
 
-  function flagProfile(handleInput) {
+  function loadAlerts() {
+    return selectFlagged.all().map(enrichAlert)
+  }
+
+  function flagProfile(handleInput, options = {}) {
     const handle = normalizeHandle(handleInput)
     if (!handle) throw new Error('Digite um @ válido para sinalizar.')
-    insertFlagged.run(handle, Date.now())
+    const level = options.level === 'danger' ? 'danger' : 'attention'
+    const reason = typeof options.reason === 'string' ? options.reason.trim().slice(0, 500) : ''
+    const now = Date.now()
+    insertFlagged.run(handle, level, reason, now, now)
     invalidateCaches()
     return loadFlagged()
+  }
+
+  function saveAlert(handleInput, options = {}) {
+    flagProfile(handleInput, options)
+    const handle = normalizeHandle(handleInput)
+    const row = selectAlert.get(handle)
+    return row ? enrichAlert(row) : null
   }
 
   function unflagProfile(handleInput) {
@@ -335,6 +389,10 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     if (handle) deleteFlagged.run(handle)
     invalidateCaches()
     return loadFlagged()
+  }
+
+  function removeAlert(handleInput) {
+    return unflagProfile(handleInput)
   }
 
   function loadArchived() {
@@ -805,9 +863,9 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       if (!latest.has(row.account_handle)) latest.set(row.account_handle, row)
     }
     const favorites = new Set(loadFavorites().filter((handle) => !archived.has(handle)))
-    const flagged = new Set(loadFlagged())
+    const alerts = new Map(loadAlerts().map((alert) => [alert.handle, alert]))
     const manualProfiles = new Map(selectManualProfiles.all().map((row) => [row.handle, Boolean(row.private)]))
-    const fingerprint = `${[...latest.entries()].map(([handle, row]) => `${handle}:${row.snapshot_key}`).sort().join('|')}#${[...favorites].sort().join(',')}#${[...archived].sort().join(',')}#${[...flagged].sort().join(',')}#${[...manualProfiles.entries()].map(([handle, isPrivate]) => `${handle}:${isPrivate ? 1 : 0}`).sort().join(',')}`
+    const fingerprint = `${[...latest.entries()].map(([handle, row]) => `${handle}:${row.snapshot_key}`).sort().join('|')}#${[...favorites].sort().join(',')}#${[...archived].sort().join(',')}#${[...alerts.entries()].map(([handle, alert]) => `${handle}:${alert.level}:${alert.reason ?? ''}`).sort().join(',')}#${[...manualProfiles.entries()].map(([handle, isPrivate]) => `${handle}:${isPrivate ? 1 : 0}`).sort().join(',')}`
     if (graphCache?.fingerprint === fingerprint && Date.now() - graphCache.cachedAt < 60 * 60 * 1000) return graphCache.value
 
     const nodes = new Map()
@@ -832,7 +890,8 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
         degree: 0,
         manual: isManual,
         private: isManual ? manualProfiles.get(handle) : false,
-        flagged: flagged.has(handle),
+        flagged: alerts.has(handle),
+        alertLevel: alerts.get(handle)?.level ?? null,
         hasData,
       }
       nodes.set(handle, node)
@@ -1035,9 +1094,16 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     }
     for (const node of selectedNodes) node.degree = degree.get(node.id) ?? 0
 
+    const { communities, byNode } = detectCommunities(selectedNodes, edges)
+    for (const node of selectedNodes) {
+      node.communityId = byNode[node.id]?.id ?? null
+      node.communityColor = byNode[node.id]?.color ?? null
+    }
+
     const value = {
       nodes: selectedNodes,
       edges,
+      communities,
       stats: {
         tracked: anchors.filter((node) => node.tracked).length,
         favorites: anchors.filter((node) => node.favorite).length,
@@ -1049,6 +1115,56 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     }
     graphCache = { fingerprint, value, cachedAt: Date.now() }
     return value
+  }
+
+  function getActivityFeed({ limit = 300, account = '', type = '', since = 0 } = {}) {
+    const archived = new Set(loadArchived())
+    const rows = db.prepare('SELECT * FROM snapshots ORDER BY captured_at ASC').all()
+    const snapshots = rows.filter((row) => !archived.has(row.account_handle)).map(rowToSnapshot)
+    const accounts = [...new Set(snapshots.map((snapshot) => snapshot.accountHandle))]
+    const fingerprint = `${snapshots.map((snapshot) => snapshot.snapshotKey).join('|')}#${[...archived].sort().join(',')}`
+
+    if (!activityCache || activityCache.fingerprint !== fingerprint) {
+      const lists = new Map()
+      for (const snapshot of snapshots) {
+        if (snapshot.truncated || snapshot.limitedByInstagram) continue
+        const row = selectLists.get(snapshot.snapshotKey)
+        if (row) lists.set(snapshot.snapshotKey, { followers: parseJson(row.followers, []), following: parseJson(row.following, []) })
+      }
+      const feed = buildActivityFeed({ accounts, snapshots, lists, limit: 5000 })
+      activityCache = { fingerprint, feed, cachedAt: Date.now() }
+    }
+
+    let events = activityCache.feed.events
+    if (account) events = events.filter((event) => event.account === account)
+    if (since) events = events.filter((event) => event.at >= since)
+    const stats = Object.fromEntries(ACTIVITY_TYPES.map((activityType) => [activityType, 0]))
+    for (const event of events) stats[event.type] = (stats[event.type] ?? 0) + 1
+    if (type) events = events.filter((event) => event.type === type)
+    const max = Math.max(1, Math.min(1000, Number(limit) || 300))
+    return {
+      events: events.slice(0, max),
+      total: events.length,
+      stats,
+      generatedAt: activityCache.feed.generatedAt,
+    }
+  }
+
+  function compareProfiles(handlesInput) {
+    const handles = [...new Set((Array.isArray(handlesInput) ? handlesInput : []).map(normalizeHandle).filter(Boolean))]
+    if (handles.length < 2) throw new Error('Escolha pelo menos dois perfis para comparar.')
+    const archived = new Set(loadArchived())
+    const profiles = handles.map((handle) => {
+      if (archived.has(handle)) throw new Error(`@${handle} está arquivado. Desarquive para comparar.`)
+      const row = selectLatestCompleteSnapshot.get(handle) ?? selectLatestSnapshot.get(handle)
+      if (!row) return { handle, snapshot: null, lists: { followers: [], following: [] } }
+      return {
+        handle,
+        snapshot: rowToSnapshot(row),
+        lists: snapshotListsCached(row.snapshot_key),
+      }
+    })
+    return buildComparison({ handles, profiles })
   }
 
   function loadNotesFor(handle) {
@@ -1226,6 +1342,12 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       manual: Boolean(node?.manual),
       private: Boolean(node?.private),
       flagged: Boolean(node?.flagged),
+      alert: (() => {
+        const row = selectAlert.get(handle)
+        return row
+          ? { level: row.level === 'danger' ? 'danger' : 'attention', reason: row.reason ?? '', updatedAt: Number(row.updated_at ?? row.created_at) }
+          : null
+      })(),
       hasData: Boolean(node?.hasData ?? latest.has(handle)),
       followersCount: node?.followersCount ?? null,
       followingCount: node?.followingCount ?? null,
@@ -1309,6 +1431,7 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       lists,
       favorites: loadFavorites(),
       flagged: loadFlagged(),
+      alerts: loadAlerts().map((alert) => ({ handle: alert.handle, level: alert.level, reason: alert.reason, createdAt: alert.createdAt, updatedAt: alert.updatedAt })),
       archived: loadArchived(),
       notes,
       manualProfiles,
@@ -1435,7 +1558,15 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       }
       for (const handle of favoriteHandles) insertFavorite.run(handle, Date.now())
       for (const handle of archivedHandles) insertArchived.run(handle, Date.now())
-      for (const handle of flaggedHandles) insertFlagged.run(handle, Date.now())
+      for (const handle of flaggedHandles) flagProfile(handle)
+      if (Array.isArray(backup.alerts)) {
+        for (const entry of backup.alerts) {
+          if (!entry || typeof entry.handle !== 'string') continue
+          const handle = normalizeHandle(entry.handle)
+          if (!handle) continue
+          flagProfile(handle, { level: entry.level, reason: entry.reason })
+        }
+      }
       if (Array.isArray(backup.notes)) {
         for (const entry of backup.notes) {
           if (!entry || typeof entry.handle !== 'string') continue
@@ -1516,6 +1647,9 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     loadFlagged,
     flagProfile,
     unflagProfile,
+    loadAlerts,
+    saveAlert,
+    removeAlert,
     loadArchived,
     archiveProfile,
     unarchiveProfile,
@@ -1541,6 +1675,8 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     recordWebhookDelivery,
     seedDefaultWebhooks,
     getGraph,
+    getActivityFeed,
+    compareProfiles,
     getDossier,
     saveNotes,
     saveSnapshot,

@@ -25,6 +25,7 @@ import {
   RefreshCw,
   ScanLine,
   Search,
+  Shapes,
   Star,
   StickyNote,
   TriangleAlert,
@@ -58,7 +59,6 @@ const FOLLOWING = '#2f6a4a'
 const FOLLOWER = '#b04f3c'
 const MUTUAL = '#b58a4c'
 const INK = '#17181b'
-const ALERT = '#c2410c'
 const MUTED = '#9b9da3'
 const SURFACE = '#fbfbfa'
 const GRID = '#eceef0'
@@ -67,6 +67,9 @@ const FREE_POSITIONS_KEY = 'argos.graph.positions.v1'
 const NODE_SCALE_KEY = 'argos.graph.nodeScale.v1'
 const CLOSENESS_MODE_KEY = 'argos.graph.closeness.v1'
 const CLOSENESS_SCOPE_KEY = 'argos.graph.closenessScope.v1'
+const COMMUNITY_MODE_KEY = 'argos.graph.communities.v1'
+const ALERT_DANGER = '#9e3024'
+const ALERT_ATTENTION = '#c2410c'
 const MIN_ZOOM = 0.005
 const MAX_ZOOM = 120
 const MIN_NODE_SCALE = 0.15
@@ -108,6 +111,22 @@ function readClosenessScope(): string {
   } catch {
     return 'all'
   }
+}
+
+function readCommunityMode(): boolean {
+  try {
+    return localStorage.getItem(COMMUNITY_MODE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function withAlpha(color: string, alpha: number): string {
+  const value = color.replace('#', '')
+  const red = Number.parseInt(value.slice(0, 2), 16)
+  const green = Number.parseInt(value.slice(2, 4), 16)
+  const blue = Number.parseInt(value.slice(4, 6), 16)
+  return `rgba(${red}, ${green}, ${blue}, ${alpha})`
 }
 
 function scoreTier(score: number): ClosenessTier {
@@ -442,6 +461,8 @@ export function GraphPage({
   const [investigationCenterId, setInvestigationCenterId] = useState('')
   const [closenessMode, setClosenessMode] = useState(readClosenessMode)
   const [closenessScope, setClosenessScope] = useState(readClosenessScope)
+  const [communityMode, setCommunityMode] = useState(readCommunityMode)
+  const [communityFocus, setCommunityFocus] = useState('')
   const [dossier, setDossier] = useState<Dossier | null>(null)
   const [dossierLoading, setDossierLoading] = useState(false)
   const [dossierError, setDossierError] = useState('')
@@ -1351,6 +1372,28 @@ export function GraphPage({
       }
       renderScreenRef.current = screenById
 
+      if (communityMode && communityFocus && data?.communities?.length) {
+        const community = data.communities.find((item) => item.id === communityFocus)
+        if (community) {
+          const points = nodes
+            .filter((node) => node.communityId === community.id)
+            .map((node) => screenById.get(node.id))
+            .filter((point): point is { x: number; y: number; radius: number } => Boolean(point))
+          if (points.length > 1) {
+            const centerX = points.reduce((total, point) => total + point.x, 0) / points.length
+            const centerY = points.reduce((total, point) => total + point.y, 0) / points.length
+            const radius = Math.max(...points.map((point) => Math.hypot(point.x - centerX, point.y - centerY) + point.radius)) + 26
+            context.beginPath()
+            context.arc(centerX, centerY, radius, 0, Math.PI * 2)
+            context.fillStyle = withAlpha(community.color, 0.08)
+            context.fill()
+            context.strokeStyle = withAlpha(community.color, 0.34)
+            context.lineWidth = 1.6
+            context.stroke()
+          }
+        }
+      }
+
       const groups = new Map<string, SimNode[]>()
       for (const node of nodes) {
         const key = node.kind === 'connection' ? node.groupId : node.id
@@ -1405,6 +1448,10 @@ export function GraphPage({
         const sourceScreen = screenById.get(source.id)
         const targetScreen = screenById.get(target.id)
         if (!sourceScreen || !targetScreen) continue
+        if (communityMode && source.communityId && source.communityId === target.communityId && source.communityColor) {
+          color = source.communityColor
+        }
+        const outsideCommunity = Boolean(communityMode && communityFocus && source.communityId !== communityFocus && target.communityId !== communityFocus)
         const sourceX = sourceScreen.x
         const sourceY = sourceScreen.y
         const targetX = targetScreen.x
@@ -1425,7 +1472,7 @@ export function GraphPage({
         const controlX = (startX + endX) / 2 - uy * curve
         const controlY = (startY + endY) / 2 + ux * curve
         const connectionToConnection = source.kind === 'connection' && target.kind === 'connection'
-        const lineAlpha = focus ? (touchesFocus ? .9 : .06) : connectionToConnection ? (investigationActive ? .3 : .2) : (investigationActive ? .72 : .4)
+        const lineAlpha = outsideCommunity ? .03 : focus ? (touchesFocus ? .9 : .06) : connectionToConnection ? (investigationActive ? .3 : .2) : (investigationActive ? .72 : .4)
         const baseLineWidth = focus && touchesFocus ? 2 : isMutual ? 1.7 : connectionToConnection ? 1 : 1.2
         const lineWidth = investigationActive ? baseLineWidth + 0.35 : baseLineWidth
         context.beginPath()
@@ -1464,11 +1511,13 @@ export function GraphPage({
         const y = screen.y
         if (x < -60 || x > width + 60 || y < -60 || y > height + 60) continue
         const queryMatch = normalizedQuery && node.id.includes(normalizedQuery)
-        const dimmed = (normalizedQuery && !queryMatch) || (focus && !neighbors.has(node.id))
+        const communityDimmed = Boolean(communityMode && communityFocus && node.communityId !== communityFocus)
+        const dimmed = (normalizedQuery && !queryMatch) || (focus && !neighbors.has(node.id)) || communityDimmed
         const selected = node.id === selectedId
         const hovered = node.id === hoverRef.current
         const radius = screen.radius * (selected ? 1.12 : 1)
         const isAnchor = node.kind !== 'connection'
+        const alertColor = node.alertLevel === 'danger' ? ALERT_DANGER : ALERT_ATTENTION
         const closenessScore = closenessScoreFor(node)
         const proximityScore = isAnchor ? (anchorProximity.get(node.id) ?? 0) : closenessScore
         const investigated = investigationActive && investigationTargetSet.has(node.id)
@@ -1499,6 +1548,7 @@ export function GraphPage({
         context.arc(x, y, radius, 0, Math.PI * 2)
         if (node.kind === 'tracked') context.fillStyle = INK
         else if (node.kind === 'favorite') context.fillStyle = MUTUAL
+        else if (communityMode && node.communityColor) context.fillStyle = withAlpha(node.communityColor, 0.16)
         else if (closenessMode) context.fillStyle = closenessScore >= 75 ? '#f0dcb6' : closenessScore >= 50 ? '#f7eeda' : closenessScore >= 25 ? '#fbf7ef' : '#ffffff'
         else if (toneById.get(node.id) === 'mutual') context.fillStyle = '#fbf4e7'
         else if (toneById.get(node.id) === 'following') context.fillStyle = '#edf6f0'
@@ -1506,19 +1556,24 @@ export function GraphPage({
         else context.fillStyle = '#ffffff'
         context.fill()
         if (isAnchor) context.restore()
-        context.lineWidth = node.kind === 'connection' ? 1.4 : 2
-        const connectionTone = toneById.get(node.id)
-        context.strokeStyle = node.favorite
-          ? MUTUAL
-          : node.kind === 'connection'
-            ? connectionTone === 'mutual'
-              ? '#c9a45f'
-              : connectionTone === 'following'
-                ? '#7fb394'
-                : connectionTone === 'follower'
-                  ? '#d79484'
-                  : '#b4b8c0'
-            : '#ffffff'
+        if (communityMode && node.communityColor) {
+          context.lineWidth = isAnchor ? 2.4 : 1.8
+          context.strokeStyle = node.communityColor
+        } else {
+          context.lineWidth = node.kind === 'connection' ? 1.4 : 2
+          const connectionTone = toneById.get(node.id)
+          context.strokeStyle = node.favorite
+            ? MUTUAL
+            : node.kind === 'connection'
+              ? connectionTone === 'mutual'
+                ? '#c9a45f'
+                : connectionTone === 'following'
+                  ? '#7fb394'
+                  : connectionTone === 'follower'
+                    ? '#d79484'
+                    : '#b4b8c0'
+              : '#ffffff'
+        }
         context.stroke()
         if (closenessMode && proximityScore >= 40) {
           const ringRadius = radius + 3 + (proximityScore / 100) * (isAnchor ? 12 : 10)
@@ -1588,7 +1643,7 @@ export function GraphPage({
           const triangleSize = 4 * labelScale * badgeScale
           context.beginPath()
           context.arc(badgeX, badgeY, badgeRadius, 0, Math.PI * 2)
-          context.fillStyle = ALERT
+          context.fillStyle = alertColor
           context.fill()
           context.strokeStyle = SURFACE
           context.lineWidth = 1.2
@@ -1600,7 +1655,7 @@ export function GraphPage({
           context.closePath()
           context.fillStyle = '#ffffff'
           context.fill()
-          context.fillStyle = ALERT
+          context.fillStyle = alertColor
           context.font = `700 ${Math.max(5, 6.5 * labelScale * badgeScale)}px 'DM Sans Variable', system-ui, sans-serif`
           context.textAlign = 'center'
           context.textBaseline = 'middle'
@@ -1634,7 +1689,7 @@ export function GraphPage({
             context.lineTo(flagX + flagSize, flagY + flagSize * 0.8)
             context.lineTo(flagX - flagSize, flagY + flagSize * 0.8)
             context.closePath()
-            context.fillStyle = ALERT
+            context.fillStyle = alertColor
             context.fill()
           }
           context.fillStyle = INK
@@ -1647,7 +1702,7 @@ export function GraphPage({
     }
     drawRef.current = draw
     draw()
-  }, [activeClosenessScope, anchorProximity, closenessMode, flaggedSet, freeMode, hoverRef, investigationActive, investigationCenter, investigationTargetSet, nodeScale, query, selectedId, size])
+  }, [activeClosenessScope, anchorProximity, closenessMode, communityFocus, communityMode, data?.communities, flaggedSet, freeMode, hoverRef, investigationActive, investigationCenter, investigationTargetSet, nodeScale, query, selectedId, size])
 
   useEffect(() => {
     if (!filterOpen) return
@@ -1687,6 +1742,15 @@ export function GraphPage({
   useEffect(() => {
     try { localStorage.setItem(CLOSENESS_SCOPE_KEY, closenessScope) } catch { /* O escopo continua nesta sessão. */ }
   }, [closenessScope])
+
+  useEffect(() => {
+    try { localStorage.setItem(COMMUNITY_MODE_KEY, communityMode ? '1' : '0') } catch { /* O modo continua nesta sessão. */ }
+  }, [communityMode])
+
+  useEffect(() => {
+    if (!communityFocus || !data?.communities) return
+    if (!data.communities.some((community) => community.id === communityFocus)) setCommunityFocus('')
+  }, [communityFocus, data])
 
   useEffect(() => {
     if (!selectedId) return
@@ -1872,6 +1936,9 @@ export function GraphPage({
             </div>
             <button className={`button button--outline button--small graph-closeness-toggle ${closenessMode ? 'is-active' : ''}`} onClick={() => setClosenessMode((value) => !value)} aria-pressed={closenessMode} title="Ver um mapa de calor e o ranking de proximidade das pessoas">
               <Flame size={14} /> Proximidade
+            </button>
+            <button className={`button button--outline button--small graph-community-toggle ${communityMode ? 'is-active' : ''}`} onClick={() => { setCommunityMode((value) => !value); setCommunityFocus('') }} aria-pressed={communityMode} title="Colorir o grafo por comunidades e isolar grupos">
+              <Shapes size={14} /> Comunidades
             </button>
             <button className={`button button--outline button--small graph-free-toggle ${freeMode ? 'is-active' : ''}`} onClick={() => setFreeMode((value) => !value)} aria-pressed={freeMode} title={freeMode ? 'Desligar arrasto livre' : 'Arraste com física: conexões reagem e perfis acompanhados ficam fixos'}>
               <Move size={14} /> Arrasto livre
@@ -2083,6 +2150,31 @@ export function GraphPage({
             <button aria-label="Aproximar" onClick={() => zoomAt(size.width / 2, size.height / 2, 1.22)}><Plus size={14} /></button>
             <button aria-label="Afastar" onClick={() => zoomAt(size.width / 2, size.height / 2, 0.82)}><Minus size={14} /></button>
           </div>
+          {communityMode && (data?.communities?.length ?? 0) > 0 && (
+            <aside className="graph-communities">
+              <header>
+                <div><strong>Comunidades</strong><small>{data?.communities?.length} grupos detectados</small></div>
+                {communityFocus && <button className="text-button" onClick={() => setCommunityFocus('')}>Ver todas</button>}
+              </header>
+              <div className="graph-communities__list">
+                {data?.communities?.map((community) => (
+                  <button
+                    type="button"
+                    key={community.id}
+                    className={`graph-community-row ${communityFocus === community.id ? 'is-active' : ''}`}
+                    onClick={() => setCommunityFocus((current) => current === community.id ? '' : community.id)}
+                  >
+                    <i style={{ background: community.color }} />
+                    <span>
+                      <strong>{community.label}</strong>
+                      <small>{community.size} perfis · {community.trackedCount} monitorados · {community.connectionCount} conexões</small>
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <p>Clique em um grupo para isolar; clique de novo para voltar.</p>
+            </aside>
+          )}
           {visibleGraph?.truncated && (
             <div className="graph-truncated">
               Mostrando {visibleGraph.stats.connections} de {visibleGraph.stats.totalConnections} conexões. O mapa prioriza quem conecta mais perfis monitorados.
@@ -2104,6 +2196,10 @@ export function GraphPage({
                   <span>
                     {selectedNode.kind === 'tracked' ? 'Perfil monitorado' : selectedNode.kind === 'favorite' ? 'Favorito' : 'Conexão'}
                     {selectedNode.private && <span className="graph-private-badge"><Lock size={10} /> privado</span>}
+                    {communityMode && selectedNode.communityId && (() => {
+                      const community = data?.communities?.find((item) => item.id === selectedNode.communityId)
+                      return community ? <span className="graph-community-badge" style={{ borderColor: community.color, color: community.color }}>{community.label}</span> : null
+                    })()}
                   </span>
                 </div>
                 <button className={`icon-button graph-alert-toggle ${flaggedSet.has(selectedNode.id) ? 'is-alert' : ''}`} onClick={() => onToggleFlag(selectedNode.id)} aria-label={flaggedSet.has(selectedNode.id) ? `Remover alerta de @${selectedNode.id}` : `Sinalizar @${selectedNode.id} para atenção`} title={flaggedSet.has(selectedNode.id) ? 'Remover alerta' : 'Sinalizar para atenção'}>
@@ -2113,7 +2209,10 @@ export function GraphPage({
               </div>
 
               {flaggedSet.has(selectedNode.id) && (
-                <div className="dossier-alert"><TriangleAlert size={13} /><span>Perfil sinalizado para atenção.</span></div>
+                <div className={`dossier-alert ${dossier?.alert?.level === 'danger' ? 'is-danger' : ''}`}>
+                  <TriangleAlert size={13} />
+                  <span><strong>{dossier?.alert?.level === 'danger' ? 'Perigo' : 'Atenção'}</strong>{dossier?.alert?.reason ? ` · ${dossier.alert.reason}` : ' · perfil sinalizado'}</span>
+                </div>
               )}
 
               {dossierLoading && <div className="dossier-loading"><span className="spinner spinner--dark" /> Carregando dossiê…</div>}

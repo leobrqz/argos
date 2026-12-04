@@ -76,11 +76,25 @@ O botão **Proximidade** liga um mapa de calor com o ranking das pessoas mais pr
 
 O modo **Investigar** permite escolher dois ou mais perfis e isolar o subgrafo com os menores caminhos entre eles. Há dois recortes: **a partir de um perfil central** (X com Y e X com Z, sem exigir Y com Z) ou **todos os pares entre si**. O painel mostra os passos de cada par e o grafo se reorganiza para destacar os caminhos — no Arrasto livre, as posições salvas são preservadas. O botão **Investigar** liga/desliga o recorte; a **setinha ao lado** abre e fecha a configuração. Com 2+ perfis o recorte continua ativo mesmo com o painel fechado. **Sair** restaura o grafo completo. Os filtros de relação ficam pausados durante a investigação.
 
-O **alerta** é o triângulo vermelho que marca perfis para atenção ou perigo. Ligue/desligue no card de **Perfis**, na lista de **Listas** ou no painel de detalhes do **Grafo**; o sinal aparece no avatar e no nó do grafo, e o alerta fica salvo no banco (entra no backup). É independente de favorito e de arquivado.
+O botão **Comunidades** agrupa o grafo em comunidades por densidade de relações. Cada grupo ganha uma cor, aparece na lista lateral com tamanho e perfis monitorados, e pode ser isolado com um clique; as arestas e os anéis dos nós seguem a cor do grupo. O modo fica salvo no navegador e é só uma camada de visualização — não altera dados nem posições.
+
+O **alerta** é o triângulo vermelho que marca perfis para atenção ou perigo. Ligue/desligue no card de **Perfis**, na lista de **Listas** ou no painel de detalhes do **Grafo**; o sinal aparece no avatar e no nó do grafo, e o alerta fica salvo no banco (entra no backup). É independente de favorito e de arquivado. A página **Alertas** organiza os sinalizados por nível e guarda o motivo.
 
 Clicar em qualquer nó abre o **dossiê**: nota de proximidade com a composição, primeira e última vez visto, verificações em que apareceu, primeiro mútuo, relações com cada perfil monitorado, informação de ponte, linha do tempo de mudanças e **notas/tags locais**. As notas entram no backup.
 
 Favoritos podem ser marcados com a estrela na visualização das listas. Eles aparecem na seção **Favoritos** de Perfis e viram nós do grafo mesmo antes de terem uma verificação própria.
+
+## Atividade
+
+A página **Atividade** reúne em um só feed tudo que mudou entre as verificações de todos os perfis: novos e perdidos seguidores, quem passou a seguir ou deixou de seguir e mútuos que começaram ou terminaram. Dá para filtrar por perfil, tipo e período (7/30/90 dias ou tudo), buscar um @, abrir o painel da conta e marcar tudo como visto. O feed ignora verificações parciais para não inventar mudanças, agrupa por dia e pode ser copiado em markdown.
+
+## Comparar
+
+A página **Comparar** cruza de 2 a 6 perfis monitorados e mostra, lado a lado, seguidores, seguindo, mútuos, fãs e quem não segue de volta. Para cada par, calcula audiência em comum, união e percentual de sobreposição; abaixo, lista quem aparece em dois ou mais perfis e os seguidores/seguindo **exclusivos** de cada um. O relatório inteiro pode ser copiado em markdown.
+
+## Central de alertas
+
+A página **Alertas** separa os perfis em **Perigo** e **Atenção**, com o motivo do alerta, a nota/tags do dossiê, as últimas contagens e a data da última alteração. Ligue o triângulo em qualquer lugar do app ou adicione um alerta por aqui, com nível e motivo; editar o nível muda a cor do selo no grafo. O nível, o motivo e a data entram no backup.
 
 ## Arquivados
 
@@ -90,7 +104,7 @@ O botão de arquivar no card de um perfil remove aquele perfil da lista ativa, d
 
 Perfis, verificações e listas ficam em `data/argos.db`, um banco SQLite local. Reiniciar o servidor, trocar a porta da interface ou fechar o navegador não apaga o histórico. Varreduras agendadas, webhooks e as últimas execuções também ficam no banco.
 
-Use **Dados e backup → Baixar backup** para guardar uma cópia JSON. **Restaurar um backup** adiciona as verificações ao histórico atual sem substituir os dados existentes.
+Use **Dados e backup → Baixar backup** para guardar uma cópia JSON. **Restaurar um backup** adiciona as verificações ao histórico atual sem substituir os dados existentes. Notas, nível/motivo dos alertas, varreduras agendadas e webhooks também entram no backup.
 
 Na primeira execução desta versão, o Argos tenta importar automaticamente um histórico antigo salvo no IndexedDB do navegador (`fio-social-archive`) quando o arquivo local ainda está vazio. Backups exportados pela versão anterior (`fio-local-backup`) também continuam aceitos.
 
@@ -102,11 +116,22 @@ Na primeira execução desta versão, o Argos tenta importar automaticamente um 
 - `server/firefox-session.mjs` — leitura local dos cookies do Firefox.
 - `server/session-store.mjs` — sessão manual opcional em `data/session.json`.
 - `server/scan-core.mjs` — normalização, extração de perfil e paginação testável.
+- `server/activity-core.mjs` — feed global de mudanças entre verificações.
+- `server/compare-core.mjs` — comparação de audiências e sobreposição.
+- `server/community-core.mjs` — detecção de comunidades do grafo.
+- `server/sweep-core.mjs` — validação, recorrência, diffs e resumos de varredura.
+- `server/sweep-scheduler.mjs` — fila e agendador de varreduras.
+- `server/webhooks.mjs` — entrega de eventos para agentes.
+- `scripts/agent-webhook-receiver.mjs` — receptor local que grava os resumos em `data/agent-inbox`.
 - `src/api.ts` — cliente da API local.
 - `src/relationships.ts` — normalização de `@`, links e listas.
 - `src/db.ts` — cliente do arquivo local, favoritos, grafo, backup e migração do histórico antigo.
 - `src/App.tsx` — painel, comparações, histórico, listas e diálogos.
-- `src/GraphPage.tsx` — canvas force-directed, clusters, zoom, arraste e painel de detalhes.
+- `src/ActivityPage.tsx` — feed global de atividade.
+- `src/ComparePage.tsx` — comparação lado a lado.
+- `src/AlertsPage.tsx` — central de alertas.
+- `src/SweepsPage.tsx` — varreduras agendadas e webhooks.
+- `src/GraphPage.tsx` — canvas force-directed, clusters, comunidades, zoom, arraste e painel de detalhes.
 - `src/styles.css` — interface responsiva.
 - `public/argos-logo.svg` — símbolo oficial (fundo preto), usado no favicon e nos ícones de app.
 - `public/argos-mark.svg` — o mesmo símbolo sem a moldura preta, usado na sidebar.

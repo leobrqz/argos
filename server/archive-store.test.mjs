@@ -138,14 +138,19 @@ describe('local archive store', () => {
       sourceFiles: ['varredura ao vivo'],
     })
     expect(store.flagProfile('@Bravo')).toEqual(['bravo'])
-    expect(store.getGraph().nodes.find((node) => node.id === 'bravo')).toMatchObject({ flagged: true })
-    expect(store.getDossier('bravo').flagged).toBe(true)
+    expect(store.getGraph().nodes.find((node) => node.id === 'bravo')).toMatchObject({ flagged: true, alertLevel: 'attention' })
+    expect(store.getDossier('bravo')).toMatchObject({ flagged: true, alert: { level: 'attention' } })
+
+    expect(store.saveAlert('bravo', { level: 'danger', reason: 'teste de alerta' })).toMatchObject({ level: 'danger', reason: 'teste de alerta' })
+    expect(store.loadAlerts()[0]).toMatchObject({ handle: 'bravo', level: 'danger', reason: 'teste de alerta' })
+    expect(store.getGraph().nodes.find((node) => node.id === 'bravo')).toMatchObject({ alertLevel: 'danger' })
 
     const backup = store.createBackup()
     expect(backup.flagged).toEqual(['bravo'])
+    expect(backup.alerts).toEqual([expect.objectContaining({ handle: 'bravo', level: 'danger', reason: 'teste de alerta' })])
     expect(store.unflagProfile('bravo')).toEqual([])
     store.restoreBackup(backup)
-    expect(store.loadFlagged()).toEqual(['bravo'])
+    expect(store.loadAlerts()[0]).toMatchObject({ level: 'danger', reason: 'teste de alerta' })
   })
 
   it('caps very large connection sets and reports truncation', () => {    const followers = Array.from({ length: 400 }, (_, index) => `perfil${String(index).padStart(3, '0')}`)

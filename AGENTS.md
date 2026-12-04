@@ -28,7 +28,7 @@ Argos é um painel local para acompanhar seguidores/seguindo de perfis do Instag
 npm run dev        # API (8787) + UI (5173) + receptor de webhooks (8790)
 npm run dev:api    # só a API
 npm run dev:web    # só o Vite
-npm test           # vitest (36 testes)
+npm test           # vitest (42 testes)
 npm run build      # tsc + vite build
 npm start          # API servindo dist/ em 8787
 npm run webhooks   # receptor local de webhooks em 127.0.0.1:8790
@@ -110,7 +110,12 @@ Erros de job: `no_session`, `browser_missing`, `session_expired`, `rate_limited`
 | PUT/DELETE | `/api/flagged/:handle` | adiciona/remove alerta (triângulo) |
 | GET | `/api/archived` | `{ archived: string[] }` |
 | PUT/DELETE | `/api/archived/:handle` | arquiva/desarquiva (reversível) |
-| GET | `/api/graph` | grafo de relações |
+| GET | `/api/graph` | grafo de relações + comunidades |
+| GET | `/api/activity` | feed global de mudanças (`limit`, `account`, `type`, `since`) |
+| GET | `/api/compare` | comparação de 2+ perfis (`?handles=a,b`) |
+| GET | `/api/alerts` | `{ alerts }` com nível, motivo, contagens e notas |
+| PUT | `/api/alerts/:handle` | `{ level: "attention"\|"danger", reason }` |
+| DELETE | `/api/alerts/:handle` | remove o alerta |
 | GET | `/api/dossier/:handle` | dossiê do perfil |
 | PUT | `/api/dossier/:handle/notes` | `{ note, tags: string[] }` |
 
@@ -121,10 +126,11 @@ Erros seguem `{ error: { code, message } }`. Handles são normalizados (minúscu
 - `accounts`: perfis que já tiveram verificação ou foram adicionados manualmente.
 - `snapshots`: uma linha por verificação, com contagens; `lists` guarda os arrays de seguidores/seguindo.
 - `favorites`, `archived_profiles`, `manual_profiles`, `notes`: estado local do usuário.
-- `flagged_profiles`: handles marcados com alerta (triângulo vermelho). Funciona para qualquer perfil, inclusive conexões; entra no backup.
+- `flagged_profiles`: handles marcados com alerta, com `level` (`attention`|`danger`), `reason` e datas; entra no backup.
 - `sweeps`, `sweep_items`: roteiros agendados, repetição e horários por perfil.
 - `sweep_runs`, `sweep_run_items`: histórico de execuções, status por item, erros e resumos de mudanças.
 - `webhooks`: URLs e eventos (`started`, `error`, `finished`), com último status de entrega.
+- O feed de atividade e as comunidades do grafo são **derivados** das verificações e das arestas, com cache em memória; não têm tabela própria.
 - `manual_profiles`: perfil adicionado sem dados (privado). Um scan bem-sucedido limpa o flag manual.
 - Contagens e diffs são sempre derivados das listas; não edite contadores à mão.
 
@@ -147,7 +153,7 @@ Erros seguem `{ error: { code, message } }`. Handles são normalizados (minúscu
 
 ## Interface
 
-Views: **Painel** (resumo e diff), **Perfis** (+ **Arquivados**), **Grafo**, **Histórico**, **Varreduras**, **Listas**. Diálogos: **Conexão**, **Dados e backup**, **Ajuda**.
+Views: **Painel** (resumo e diff), **Perfis** (+ **Arquivados**), **Grafo**, **Histórico**, **Atividade**, **Comparar**, **Alertas**, **Varreduras**, **Listas**. Diálogos: **Conexão**, **Dados e backup**, **Ajuda**.
 
 No Grafo:
 
@@ -155,11 +161,12 @@ No Grafo:
 - **Proximidade**: mapa de calor + ranking; escopo em toda a rede ou em um perfil.
 - **Investigar**: o botão liga/desliga o recorte; a seta abre a configuração (2+ perfis, modo estrela ou todos os pares, passos). **Sair** restaura o grafo.
 - **Arrasto livre**: física só durante o arrasto; posições ficam salvas.
-- **Alerta**: o triângulo vermelho marca perfis para atenção. Ligue/desligue no card em **Perfis**, na lista de **Listas** ou no painel do **Grafo**; o sinal aparece no avatar e no nó do grafo. O alerta fica salvo no banco e entra no backup.
+- **Alerta**: o triângulo vermelho marca perfis para atenção/perigo. Ligue/desligue no card em **Perfis**, na lista de **Listas** ou no painel do **Grafo**; o sinal aparece no avatar e no nó do grafo. O alerta fica salvo no banco com nível e motivo (página **Alertas**) e entra no backup.
+- **Comunidades**: o toggle agrupa o grafo por densidade, colore os anéis e abre uma lista lateral para isolar um grupo. É só visualização; o modo fica em `argos.graph.communities.v1`.
 - **Varreduras**: roteiros com nome, repetição (uma vez/diária/semanal), itens com @ e horário. O campo de perfil aceita @ livre e sugere os perfis acompanhados (favoritos primeiro). O botão **Executar** roda na hora; a seção de execuções mostra diffs por perfil; **Webhooks dos agentes** entrega `started`/`error`/`finished` para OpenCode, Codex ou qualquer URL.
 - Clicar num nó abre o dossiê.
 
-Chaves de `localStorage` (preserve): `argos.activeHandle`, `argos.graph.freeMode`, `argos.graph.positions.v1`, `argos.graph.nodeScale.v1`, `argos.graph.closeness.v1`, `argos.graph.closenessScope.v1`, `argos.graph.globalFilters.v1`, `argos.graph.nodeFilters.v1`.
+Chaves de `localStorage` (preserve): `argos.activeHandle`, `argos.graph.freeMode`, `argos.graph.positions.v1`, `argos.graph.nodeScale.v1`, `argos.graph.closeness.v1`, `argos.graph.closenessScope.v1`, `argos.graph.communities.v1`, `argos.graph.globalFilters.v1`, `argos.graph.nodeFilters.v1`, `argos.activity.lastSeen`.
 
 ## Antes de concluir uma mudança
 

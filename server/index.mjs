@@ -7,6 +7,7 @@ import { createArchiveStore } from './archive-store.mjs'
 import { scanInstagram } from './instagram.mjs'
 import { ScanError, normalizeLimit, normalizeUsername } from './scan-core.mjs'
 import { normalizeSweepInput } from './sweep-core.mjs'
+import { ACTIVITY_TYPES } from './activity-core.mjs'
 import { createSweepScheduler } from './sweep-scheduler.mjs'
 import { deliverToWebhooks, postWebhook, testPayload } from './webhooks.mjs'
 import { findFirefoxSession } from './firefox-session.mjs'
@@ -451,7 +452,7 @@ app.get('/api/flagged', (request, response) => {
 
 app.put('/api/flagged/:handle', (request, response) => {
   try {
-    const flagged = archive.flagProfile(request.params.handle)
+    const flagged = archive.flagProfile(request.params.handle, request.body ?? {})
     return response.json({ flagged })
   } catch (error) {
     return response.status(400).json({
@@ -504,6 +505,64 @@ app.get('/api/graph', (request, response) => {
     console.error('[argos] falha ao montar o grafo:', error)
     response.status(500).json({
       error: { code: 'graph_failed', message: 'Não consegui montar o grafo de relações.' },
+    })
+  }
+})
+
+app.get('/api/activity', (request, response) => {
+  try {
+    const limit = Math.min(1000, Math.max(1, Number(request.query.limit) || 300))
+    const account = normalizeUsername(request.query.account) ?? ''
+    const type = ACTIVITY_TYPES.includes(request.query.type) ? request.query.type : ''
+    const since = Math.max(0, Number(request.query.since) || 0)
+    response.json(archive.getActivityFeed({ limit, account, type, since }))
+  } catch (error) {
+    console.error('[argos] falha ao montar a atividade:', error)
+    response.status(500).json({
+      error: { code: 'activity_failed', message: 'Não consegui montar o feed de atividade.' },
+    })
+  }
+})
+
+app.get('/api/compare', (request, response) => {
+  try {
+    const handles = String(request.query.handles ?? '')
+      .split(',')
+      .map((handle) => handle.trim())
+      .filter(Boolean)
+    if (handles.length < 2) {
+      return response.status(400).json({ error: { code: 'compare_needs_two', message: 'Escolha pelo menos dois perfis para comparar.' } })
+    }
+    return response.json(archive.compareProfiles(handles))
+  } catch (error) {
+    return response.status(400).json({
+      error: { code: 'compare_failed', message: error instanceof Error ? error.message : 'Não consegui comparar os perfis.' },
+    })
+  }
+})
+
+app.get('/api/alerts', (request, response) => {
+  response.json({ alerts: archive.loadAlerts() })
+})
+
+app.put('/api/alerts/:handle', (request, response) => {
+  try {
+    const alert = archive.saveAlert(request.params.handle, request.body ?? {})
+    if (!alert) return response.status(404).json({ error: { code: 'alert_not_found', message: 'Alerta não encontrado.' } })
+    return response.json(alert)
+  } catch (error) {
+    return response.status(400).json({
+      error: { code: 'invalid_alert', message: error instanceof Error ? error.message : 'Não consegui salvar este alerta.' },
+    })
+  }
+})
+
+app.delete('/api/alerts/:handle', (request, response) => {
+  try {
+    return response.json({ flagged: archive.removeAlert(request.params.handle) })
+  } catch (error) {
+    return response.status(500).json({
+      error: { code: 'alert_delete_failed', message: error instanceof Error ? error.message : 'Não consegui remover este alerta.' },
     })
   }
 })

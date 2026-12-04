@@ -250,7 +250,7 @@ export function CommandPalette({
         <footer className="palette__footer">
           <span><kbd>↑</kbd><kbd>↓</kbd> navegar</span>
           <span><kbd>↵</kbd> abrir</span>
-          <span><kbd>Ctrl</kbd><kbd>K</kbd> fechar</span>
+          <span><kbd>Ctrl</kbd> + <kbd>K</kbd> fechar</span>
         </footer>
       </div>
     </div>

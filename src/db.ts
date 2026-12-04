@@ -38,6 +38,14 @@ export type ArchiveBackup = {
   archived?: string[]
   notes?: Array<{ handle: string; note: string; tags: string[]; updatedAt: number }>
   manualProfiles?: Array<{ handle: string; private: boolean; createdAt: number }>
+  sweeps?: Array<{
+    name: string
+    enabled: boolean
+    recurrence: string
+    weekdays: number[]
+    items: Array<{ handle: string; time: string; limit: number }>
+  }>
+  webhooks?: Array<{ name: string; url: string; enabled: boolean; events: string[] }>
 }
 
 export type GraphNodeKind = 'tracked' | 'favorite' | 'connection'

@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { normalizeUsername } from './scan-core.mjs'
+import { nextOccurrence, normalizeSweepInput } from './sweep-core.mjs'
 
 export const DEFAULT_DB_FILE = path.join(process.cwd(), 'data', 'argos.db')
 export const BACKUP_FORMAT = 'argos-local-backup'
@@ -106,6 +107,70 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       tags TEXT NOT NULL DEFAULT '[]',
       updated_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS sweeps (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      recurrence TEXT NOT NULL DEFAULT 'once',
+      weekdays TEXT NOT NULL DEFAULT '[]',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      next_run_at INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS sweep_items (
+      id TEXT PRIMARY KEY,
+      sweep_id TEXT NOT NULL,
+      position INTEGER NOT NULL,
+      handle TEXT NOT NULL,
+      time TEXT NOT NULL,
+      limit_value INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sweep_items_sweep ON sweep_items (sweep_id, position);
+    CREATE TABLE IF NOT EXISTS sweep_runs (
+      id TEXT PRIMARY KEY,
+      sweep_id TEXT NOT NULL,
+      sweep_name TEXT NOT NULL,
+      status TEXT NOT NULL,
+      trigger TEXT NOT NULL,
+      scheduled_for INTEGER,
+      started_at INTEGER NOT NULL,
+      finished_at INTEGER,
+      cancel_requested INTEGER NOT NULL DEFAULT 0,
+      error TEXT,
+      summary TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE INDEX IF NOT EXISTS idx_sweep_runs_sweep ON sweep_runs (sweep_id, started_at DESC);
+    CREATE TABLE IF NOT EXISTS sweep_run_items (
+      id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL,
+      item_id TEXT,
+      handle TEXT NOT NULL,
+      time TEXT NOT NULL,
+      limit_value INTEGER NOT NULL,
+      scheduled_at INTEGER,
+      status TEXT NOT NULL DEFAULT 'pending',
+      started_at INTEGER,
+      finished_at INTEGER,
+      error TEXT,
+      summary TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE INDEX IF NOT EXISTS idx_sweep_run_items_run ON sweep_run_items (run_id, scheduled_at ASC);
+    CREATE TABLE IF NOT EXISTS webhooks (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      url TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      events TEXT NOT NULL DEFAULT '["started","error","finished"]',
+      created_at INTEGER NOT NULL,
+      last_delivery_at INTEGER,
+      last_status INTEGER,
+      last_error TEXT
+    );
+    CREATE TABLE IF NOT EXISTS meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
   `)
 
   const selectAccount = db.prepare('SELECT handle, created_at FROM accounts WHERE handle = ?')
@@ -150,6 +215,54 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     ON CONFLICT(handle) DO UPDATE SET private = excluded.private
   `)
   const deleteManualProfile = db.prepare('DELETE FROM manual_profiles WHERE handle = ?')
+  const selectSweeps = db.prepare('SELECT * FROM sweeps ORDER BY created_at ASC')
+  const selectSweep = db.prepare('SELECT * FROM sweeps WHERE id = ?')
+  const insertSweep = db.prepare(`
+    INSERT INTO sweeps (id, name, enabled, recurrence, weekdays, created_at, updated_at, next_run_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `)
+  const updateSweepRow = db.prepare(`
+    UPDATE sweeps SET name = ?, enabled = ?, recurrence = ?, weekdays = ?, updated_at = ?, next_run_at = ? WHERE id = ?
+  `)
+  const updateSweepSchedule = db.prepare('UPDATE sweeps SET next_run_at = ?, updated_at = ? WHERE id = ?')
+  const deleteSweepRow = db.prepare('DELETE FROM sweeps WHERE id = ?')
+  const deleteSweepItems = db.prepare('DELETE FROM sweep_items WHERE sweep_id = ?')
+  const selectSweepItems = db.prepare('SELECT * FROM sweep_items WHERE sweep_id = ? ORDER BY position ASC, time ASC')
+  const insertSweepItem = db.prepare(`
+    INSERT INTO sweep_items (id, sweep_id, position, handle, time, limit_value, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `)
+  const selectDueSweeps = db.prepare('SELECT * FROM sweeps WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? ORDER BY next_run_at ASC')
+  const selectSweepRuns = db.prepare('SELECT * FROM sweep_runs ORDER BY started_at DESC LIMIT ?')
+  const selectSweepRunsBySweep = db.prepare('SELECT * FROM sweep_runs WHERE sweep_id = ? ORDER BY started_at DESC LIMIT 1')
+  const selectSweepRun = db.prepare('SELECT * FROM sweep_runs WHERE id = ?')
+  const insertSweepRun = db.prepare(`
+    INSERT INTO sweep_runs (id, sweep_id, sweep_name, status, trigger, scheduled_for, started_at, finished_at, cancel_requested, error, summary)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `)
+  const updateSweepRunRow = db.prepare(`
+    UPDATE sweep_runs SET status = ?, finished_at = ?, cancel_requested = ?, error = ?, summary = ? WHERE id = ?
+  `)
+  const selectSweepRunItems = db.prepare('SELECT * FROM sweep_run_items WHERE run_id = ? ORDER BY scheduled_at ASC, rowid ASC')
+  const insertSweepRunItem = db.prepare(`
+    INSERT INTO sweep_run_items (id, run_id, item_id, handle, time, limit_value, scheduled_at, status, started_at, finished_at, error, summary)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `)
+  const updateSweepRunItemRow = db.prepare(`
+    UPDATE sweep_run_items SET status = ?, started_at = ?, finished_at = ?, error = ?, summary = ? WHERE id = ?
+  `)
+  const selectWebhooks = db.prepare('SELECT * FROM webhooks ORDER BY created_at ASC')
+  const selectWebhook = db.prepare('SELECT * FROM webhooks WHERE id = ?')
+  const insertWebhook = db.prepare(`
+    INSERT INTO webhooks (id, name, url, enabled, events, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `)
+  const updateWebhookRow = db.prepare('UPDATE webhooks SET name = ?, url = ?, enabled = ?, events = ? WHERE id = ?')
+  const deleteWebhookRow = db.prepare('DELETE FROM webhooks WHERE id = ?')
+  const updateWebhookDelivery = db.prepare('UPDATE webhooks SET last_delivery_at = ?, last_status = ?, last_error = ? WHERE id = ?')
+  const selectLatestSnapshot = db.prepare('SELECT * FROM snapshots WHERE account_handle = ? ORDER BY captured_at DESC LIMIT 1')
+  const selectMeta = db.prepare('SELECT value FROM meta WHERE key = ?')
+  const upsertMeta = db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
   const edgeCache = new Map()
   let graphCache = null
   let historyCache = null
@@ -252,6 +365,316 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     upsertManualProfile.run(handle, makePrivate ? 1 : 0, now)
     invalidateCaches()
     return { handle, manual: true, private: Boolean(makePrivate) }
+  }
+
+  function rowToSweepItem(row) {
+    return {
+      id: row.id,
+      handle: row.handle,
+      time: row.time,
+      limit: Number(row.limit_value),
+    }
+  }
+
+  function rowToSweep(row, items, lastRun) {
+    return {
+      id: row.id,
+      name: row.name,
+      enabled: Boolean(row.enabled),
+      recurrence: row.recurrence,
+      weekdays: parseJson(row.weekdays, []),
+      items,
+      createdAt: Number(row.created_at),
+      updatedAt: Number(row.updated_at),
+      nextRunAt: row.next_run_at === null ? null : Number(row.next_run_at),
+      lastRun: lastRun ?? null,
+    }
+  }
+
+  function rowToSweepRunItem(row) {
+    return {
+      id: row.id,
+      runId: row.run_id,
+      itemId: row.item_id,
+      handle: row.handle,
+      time: row.time,
+      limit: Number(row.limit_value),
+      scheduledAt: row.scheduled_at === null ? null : Number(row.scheduled_at),
+      status: row.status,
+      startedAt: row.started_at === null ? null : Number(row.started_at),
+      finishedAt: row.finished_at === null ? null : Number(row.finished_at),
+      error: row.error ?? null,
+      summary: parseJson(row.summary, {}),
+    }
+  }
+
+  function rowToSweepRun(row, items = []) {
+    return {
+      id: row.id,
+      sweepId: row.sweep_id,
+      sweepName: row.sweep_name,
+      status: row.status,
+      trigger: row.trigger,
+      scheduledFor: row.scheduled_for === null ? null : Number(row.scheduled_for),
+      startedAt: Number(row.started_at),
+      finishedAt: row.finished_at === null ? null : Number(row.finished_at),
+      cancelRequested: Boolean(row.cancel_requested),
+      error: row.error ?? null,
+      summary: parseJson(row.summary, {}),
+      items,
+    }
+  }
+
+  function rowToWebhook(row) {
+    return {
+      id: row.id,
+      name: row.name,
+      url: row.url,
+      enabled: Boolean(row.enabled),
+      events: parseJson(row.events, []),
+      createdAt: Number(row.created_at),
+      lastDeliveryAt: row.last_delivery_at === null ? null : Number(row.last_delivery_at),
+      lastStatus: row.last_status === null ? null : Number(row.last_status),
+      lastError: row.last_error ?? null,
+    }
+  }
+
+  function loadSweepItems(sweepId) {
+    return selectSweepItems.all(sweepId).map(rowToSweepItem)
+  }
+
+  function loadLastRunForSweep(sweepId) {
+    const row = selectSweepRunsBySweep.get(sweepId)
+    if (!row) return null
+    return {
+      id: row.id,
+      status: row.status,
+      trigger: row.trigger,
+      startedAt: Number(row.started_at),
+      finishedAt: row.finished_at === null ? null : Number(row.finished_at),
+      summary: parseJson(row.summary, {}),
+    }
+  }
+
+  function loadSweepById(id) {
+    const row = selectSweep.get(id)
+    if (!row) return null
+    return rowToSweep(row, loadSweepItems(id), loadLastRunForSweep(id))
+  }
+
+  function loadSweeps() {
+    return selectSweeps.all().map((row) => rowToSweep(row, loadSweepItems(row.id), loadLastRunForSweep(row.id)))
+  }
+
+  function writeSweep(sweepId, input, now = Date.now()) {
+    const enabled = input.enabled !== false
+    const nextRunAt = enabled ? nextOccurrence({ ...input, items: input.items }, now) : null
+    const weekdays = JSON.stringify(input.weekdays ?? [])
+    const existing = selectSweep.get(sweepId)
+    if (existing) {
+      updateSweepRow.run(input.name, enabled ? 1 : 0, input.recurrence, weekdays, now, nextRunAt, sweepId)
+    } else {
+      insertSweep.run(sweepId, input.name, enabled ? 1 : 0, input.recurrence, weekdays, now, now, nextRunAt)
+    }
+    deleteSweepItems.run(sweepId)
+    input.items.forEach((item, index) => {
+      insertSweepItem.run(crypto.randomUUID(), sweepId, index, item.handle, item.time, item.limit, now)
+    })
+    return sweepId
+  }
+
+  function saveSweep(id, input) {
+    const sweepId = typeof id === 'string' && id ? id : crypto.randomUUID()
+    db.exec('BEGIN')
+    try {
+      writeSweep(sweepId, input)
+      db.exec('COMMIT')
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+    return loadSweepById(sweepId)
+  }
+
+  function deleteSweep(id) {
+    const sweepId = typeof id === 'string' ? id : ''
+    if (!sweepId) return false
+    db.exec('BEGIN')
+    try {
+      db.prepare('DELETE FROM sweep_run_items WHERE run_id IN (SELECT id FROM sweep_runs WHERE sweep_id = ?)').run(sweepId)
+      db.prepare('DELETE FROM sweep_runs WHERE sweep_id = ?').run(sweepId)
+      deleteSweepItems.run(sweepId)
+      const result = deleteSweepRow.run(sweepId)
+      db.exec('COMMIT')
+      return Number(result.changes) > 0
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  function setSweepEnabled(id, enabled) {
+    const row = selectSweep.get(id)
+    if (!row) throw new Error('Varredura não encontrada.')
+    const sweep = rowToSweep(row, loadSweepItems(id), loadLastRunForSweep(id))
+    const nextRunAt = enabled ? nextOccurrence(sweep, Date.now()) : null
+    updateSweepRow.run(sweep.name, enabled ? 1 : 0, sweep.recurrence, JSON.stringify(sweep.weekdays), Date.now(), nextRunAt, id)
+    return loadSweepById(id)
+  }
+
+  function advanceSweepSchedule(id, from = Date.now()) {
+    const sweep = loadSweepById(id)
+    if (!sweep) return null
+    if (sweep.recurrence === 'once') {
+      db.prepare('UPDATE sweeps SET next_run_at = NULL, updated_at = ? WHERE id = ?').run(Date.now(), id)
+      return loadSweepById(id)
+    }
+    const nextRunAt = nextOccurrence(sweep, from)
+    updateSweepSchedule.run(nextRunAt, Date.now(), id)
+    return loadSweepById(id)
+  }
+
+  function findDueSweeps(now = Date.now()) {
+    return selectDueSweeps.all(now).map((row) => rowToSweep(row, loadSweepItems(row.id), loadLastRunForSweep(row.id)))
+  }
+
+  function createSweepRun({ sweep, trigger, scheduledFor, items }) {
+    const runId = crypto.randomUUID()
+    const now = Date.now()
+    insertSweepRun.run(runId, sweep.id, sweep.name, 'running', trigger, scheduledFor ?? null, now, null, 0, null, '{}')
+    for (const item of items) {
+      insertSweepRunItem.run(
+        crypto.randomUUID(),
+        runId,
+        item.itemId ?? null,
+        item.handle,
+        item.time,
+        item.limit,
+        item.scheduledAt ?? null,
+        'pending',
+        null,
+        null,
+        null,
+        '{}',
+      )
+    }
+    return loadSweepRunById(runId)
+  }
+
+  function loadSweepRunById(id) {
+    const row = selectSweepRun.get(id)
+    if (!row) return null
+    const items = selectSweepRunItems.all(id).map(rowToSweepRunItem)
+    return rowToSweepRun(row, items)
+  }
+
+  function loadSweepRuns(limit = 30, sweepId = '') {
+    const rows = sweepId
+      ? db.prepare('SELECT * FROM sweep_runs WHERE sweep_id = ? ORDER BY started_at DESC LIMIT ?').all(sweepId, limit)
+      : selectSweepRuns.all(limit)
+    return rows.map((row) => rowToSweepRun(row, selectSweepRunItems.all(row.id).map(rowToSweepRunItem)))
+  }
+
+  function updateSweepRunItem(id, patch = {}) {
+    const row = db.prepare('SELECT * FROM sweep_run_items WHERE id = ?').get(id)
+    if (!row) return null
+    updateSweepRunItemRow.run(
+      patch.status ?? row.status,
+      patch.startedAt !== undefined ? patch.startedAt : row.started_at,
+      patch.finishedAt !== undefined ? patch.finishedAt : row.finished_at,
+      patch.error !== undefined ? patch.error : row.error,
+      JSON.stringify(patch.summary !== undefined ? patch.summary : parseJson(row.summary, {})),
+      id,
+    )
+    return rowToSweepRunItem(db.prepare('SELECT * FROM sweep_run_items WHERE id = ?').get(id))
+  }
+
+  function updateSweepRun(id, patch = {}) {
+    const row = selectSweepRun.get(id)
+    if (!row) return null
+    updateSweepRunRow.run(
+      patch.status ?? row.status,
+      patch.finishedAt !== undefined ? patch.finishedAt : row.finished_at,
+      patch.cancelRequested !== undefined ? (patch.cancelRequested ? 1 : 0) : row.cancel_requested,
+      patch.error !== undefined ? patch.error : row.error,
+      JSON.stringify(patch.summary !== undefined ? patch.summary : parseJson(row.summary, {})),
+      id,
+    )
+    return loadSweepRunById(id)
+  }
+
+  function cancelSweepRun(id) {
+    const run = loadSweepRunById(id)
+    if (!run) return null
+    updateSweepRun(id, { cancelRequested: true })
+    db.prepare(`
+      UPDATE sweep_run_items SET status = 'skipped', finished_at = ?, error = 'Cancelada pelo usuário.'
+      WHERE run_id = ? AND status IN ('pending', 'queued')
+    `).run(Date.now(), id)
+    return loadSweepRunById(id)
+  }
+
+  function markInterruptedSweepRuns() {
+    const rows = db.prepare("SELECT id FROM sweep_runs WHERE status = 'running'").all()
+    const now = Date.now()
+    for (const row of rows) {
+      updateSweepRunRow.run('error', now, 0, 'Servidor reiniciado durante a varredura.', '{}', row.id)
+      db.prepare(`
+        UPDATE sweep_run_items SET status = 'error', finished_at = ?, error = 'Varredura interrompida pelo reinício do servidor.'
+        WHERE run_id = ? AND status IN ('pending', 'queued', 'running')
+      `).run(now, row.id)
+    }
+    db.prepare("UPDATE sweeps SET enabled = 0 WHERE recurrence = 'once' AND next_run_at IS NULL AND enabled = 1").run()
+    return rows.length
+  }
+
+  function loadWebhooks() {
+    return selectWebhooks.all().map(rowToWebhook)
+  }
+
+  function saveWebhook(id, input = {}) {
+    const name = typeof input.name === 'string' ? input.name.trim().slice(0, 60) : ''
+    if (!name) throw new Error('Dê um nome para o webhook.')
+    const url = typeof input.url === 'string' ? input.url.trim() : ''
+    if (!/^https?:\/\//i.test(url)) throw new Error('Informe uma URL http(s) válida.')
+    const events = Array.isArray(input.events)
+      ? [...new Set(input.events.filter((event) => ['started', 'error', 'finished'].includes(event)))]
+      : ['started', 'error', 'finished']
+    if (events.length === 0) throw new Error('Escolha pelo menos um evento.')
+    const webhookId = typeof id === 'string' && id ? id : crypto.randomUUID()
+    const existing = selectWebhook.get(webhookId)
+    if (existing) {
+      updateWebhookRow.run(name, url, input.enabled === false ? 0 : 1, JSON.stringify(events), webhookId)
+    } else {
+      insertWebhook.run(webhookId, name, url, input.enabled === false ? 0 : 1, JSON.stringify(events), Date.now())
+    }
+    return rowToWebhook(selectWebhook.get(webhookId))
+  }
+
+  function deleteWebhook(id) {
+    const result = deleteWebhookRow.run(typeof id === 'string' ? id : '')
+    return Number(result.changes) > 0
+  }
+
+  function recordWebhookDelivery(id, status, error) {
+    updateWebhookDelivery.run(Date.now(), status, error ?? null, id)
+  }
+
+  function seedDefaultWebhooks() {
+    if (selectMeta.get('webhooks_seeded')) return
+    if (selectWebhooks.all().length === 0) {
+      const now = Date.now()
+      insertWebhook.run(crypto.randomUUID(), 'OpenCode', 'http://127.0.0.1:8790/opencode', 0, JSON.stringify(['started', 'error', 'finished']), now)
+      insertWebhook.run(crypto.randomUUID(), 'Codex', 'http://127.0.0.1:8790/codex', 0, JSON.stringify(['started', 'error', 'finished']), now + 1)
+    }
+    upsertMeta.run('webhooks_seeded', String(Date.now()))
+  }
+
+  function getLatestSnapshot(handleInput) {
+    const handle = normalizeHandle(handleInput)
+    if (!handle) return null
+    const row = selectLatestSnapshot.get(handle)
+    return row ? rowToSnapshot(row) : null
   }
 
   function snapshotListsCached(snapshotKey) {
@@ -889,6 +1312,19 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       archived: loadArchived(),
       notes,
       manualProfiles,
+      sweeps: loadSweeps().map((sweep) => ({
+        name: sweep.name,
+        enabled: sweep.enabled,
+        recurrence: sweep.recurrence,
+        weekdays: sweep.weekdays,
+        items: sweep.items.map((item) => ({ handle: item.handle, time: item.time, limit: item.limit })),
+      })),
+      webhooks: loadWebhooks().map((webhook) => ({
+        name: webhook.name,
+        url: webhook.url,
+        enabled: webhook.enabled,
+        events: webhook.events,
+      })),
     }
   }
 
@@ -1022,6 +1458,21 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
           upsertManualProfile.run(handle, entry.private === false ? 0 : 1, createdAt)
         }
       }
+      if (Array.isArray(backup.sweeps)) {
+        for (const entry of backup.sweeps) {
+          try {
+            const input = normalizeSweepInput(entry)
+            writeSweep(crypto.randomUUID(), input)
+          } catch { /* entradas inválidas do backup são ignoradas */ }
+        }
+      }
+      if (Array.isArray(backup.webhooks)) {
+        for (const entry of backup.webhooks) {
+          try {
+            saveWebhook(null, entry)
+          } catch { /* entradas inválidas do backup são ignoradas */ }
+        }
+      }
       db.exec('COMMIT')
     } catch (error) {
       db.exec('ROLLBACK')
@@ -1069,6 +1520,26 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     archiveProfile,
     unarchiveProfile,
     addManualProfile,
+    getLatestSnapshot,
+    loadSweeps,
+    loadSweep: loadSweepById,
+    saveSweep,
+    deleteSweep,
+    setSweepEnabled,
+    advanceSweepSchedule,
+    findDueSweeps,
+    createSweepRun,
+    loadSweepRun: loadSweepRunById,
+    loadSweepRuns,
+    updateSweepRunItem,
+    updateSweepRun,
+    cancelSweepRun,
+    markInterruptedSweepRuns,
+    loadWebhooks,
+    saveWebhook,
+    deleteWebhook,
+    recordWebhookDelivery,
+    seedDefaultWebhooks,
     getGraph,
     getDossier,
     saveNotes,

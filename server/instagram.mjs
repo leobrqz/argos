@@ -70,15 +70,26 @@ async function fetchConnectionsPage(page, userId, kind, maxId, { onWait } = {}) 
     const result = await page.evaluate(async ({ userId, kind, maxId, pageSize, appId }) => {
       const params = new URLSearchParams({ count: String(pageSize) })
       if (maxId) params.set('max_id', maxId)
-      const response = await fetch(`/api/v1/friendships/${userId}/${kind}/?${params.toString()}`, {
-        credentials: 'include',
-        headers: { 'x-ig-app-id': appId, 'x-requested-with': 'XMLHttpRequest' },
-      })
-      const text = await response.text()
-      let payload = null
-      try { payload = JSON.parse(text) } catch { /* may be an HTML login page */ }
-      return { status: response.status, payload, text: payload ? '' : text.slice(0, 300) }
-    }, { userId, kind, maxId, pageSize: PAGE_SIZE, appId: APP_ID })
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 20000)
+      try {
+        const response = await fetch(`/api/v1/friendships/${userId}/${kind}/?${params.toString()}`, {
+          credentials: 'include',
+          headers: { 'x-ig-app-id': appId, 'x-requested-with': 'XMLHttpRequest' },
+          signal: controller.signal,
+        })
+        const text = await response.text()
+        let payload = null
+        try { payload = JSON.parse(text) } catch { /* may be an HTML login page */ }
+        return { status: response.status, payload, text: payload ? '' : text.slice(0, 300) }
+      } finally {
+        clearTimeout(timer)
+      }
+    }, { userId, kind, maxId, pageSize: PAGE_SIZE, appId: APP_ID }).catch((error) => ({
+      status: 0,
+      payload: null,
+      text: error?.name === 'AbortError' || error?.name === 'TimeoutError' ? 'tempo esgotado ao falar com o Instagram' : String(error?.message ?? error).slice(0, 300),
+    }))
 
     if (result.status === 200 && result.payload) return result.payload
 
@@ -124,13 +135,15 @@ async function readProfileCounts(page) {
   }).catch(() => ({ followers: null, following: null }))
 }
 
-export async function scanInstagram({ username, limit, cookies, onProgress, headless = process.env.ARGOS_HEADLESS !== '0' && process.env.FIO_HEADLESS !== '0' }) {
+export async function scanInstagram({ username, limit, cookies, onProgress, signal, headless = process.env.ARGOS_HEADLESS !== '0' && process.env.FIO_HEADLESS !== '0' }) {
   if (!cookies?.some((cookie) => cookie.name === 'sessionid')) {
     throw new ScanError('no_session', 'Nenhuma sessão do Instagram foi encontrada. Entre no Instagram pelo Firefox e tente de novo.')
   }
+  if (signal?.aborted) throw new ScanError('scan_aborted', 'Verificação cancelada.')
 
   fs.mkdirSync(PROFILE_DIR, { recursive: true })
   let context
+  let onAbort = null
   const startedAt = Date.now()
 
   try {
@@ -145,6 +158,13 @@ export async function scanInstagram({ username, limit, cookies, onProgress, head
       })
     } catch {
       throw new ScanError('browser_missing', 'Não consegui abrir o navegador de verificação. Rode "npx playwright install firefox" e tente novamente.')
+    }
+
+    onAbort = () => { try { context?.close() } catch { /* context may already be closed */ } }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    if (signal?.aborted) {
+      onAbort()
+      throw new ScanError('scan_aborted', 'Verificação cancelada.')
     }
 
     await context.addInitScript(() => {
@@ -270,6 +290,7 @@ export async function scanInstagram({ username, limit, cookies, onProgress, head
       durationMs: Date.now() - startedAt,
     }
   } finally {
+    if (onAbort) signal?.removeEventListener('abort', onAbort)
     try { await context?.close() } catch { /* the browser may already be closed */ }
   }
 }

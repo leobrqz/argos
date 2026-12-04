@@ -25,12 +25,13 @@ Argos é um painel local para acompanhar seguidores/seguindo de perfis do Instag
 ## Comandos
 
 ```bash
-npm run dev        # API (8787) + UI (5173)
+npm run dev        # API (8787) + UI (5173) + receptor de webhooks (8790)
 npm run dev:api    # só a API
 npm run dev:web    # só o Vite
-npm test           # vitest (26 testes)
+npm test           # vitest (36 testes)
 npm run build      # tsc + vite build
 npm start          # API servindo dist/ em 8787
+npm run webhooks   # receptor local de webhooks em 127.0.0.1:8790
 ARGOS_HEADLESS=0 npm run dev   # scan com navegador visível
 ```
 
@@ -52,6 +53,7 @@ curl -s http://127.0.0.1:8787/api/connection
    - `job`: `{ id, username, status: "running"|"done"|"error", progress: { stage, followers, following, message }, result?, error? }`.
    - `result`: `{ profile: { username, userId, isPrivate, followersCount, followingCount }, followers: string[], following: string[], truncated, limitedByInstagram, scannedAt, durationMs }`.
    - O servidor repete a coleta quando o Instagram devolve menos perfis que o total do perfil; se continuar faltando, marca `truncated: true` (lista parcial) em vez de gerar diferenças falsas.
+   - O agendador de varreduras usa o mesmo fluxo de job; ele espera o job terminar, salva o snapshot e calcula o resumo de mudanças.
    - Jobs vivem em memória por 30 min. Se a API reiniciar no meio, o job some (`404 job_not_found`) — trate como falha e tente de novo.
 3. **O scan não salva sozinho.** Persista com `POST /api/archive/snapshots`:
 
@@ -68,7 +70,7 @@ curl -s http://127.0.0.1:8787/api/connection
 
 Retorna `201` com o snapshot salvo (`snapshotKey`, `accountHandle`, `capturedAt`, `followersCount`, `followingCount`, `truncated`, `limitedByInstagram`).
 
-Erros de job: `no_session`, `browser_missing`, `session_expired`, `rate_limited`, `profile_not_found`, `private_account`, `instagram_error`, `scan_failed`. Perfil privado só é legível se a conta conectada o segue; caso contrário, use perfil manual.
+Erros de job: `no_session`, `browser_missing`, `session_expired`, `rate_limited`, `profile_not_found`, `private_account`, `instagram_error`, `scan_timeout`, `scan_failed`. Perfil privado só é legível se a conta conectada o segue; caso contrário, use perfil manual.
 
 ## API
 
@@ -88,6 +90,20 @@ Erros de job: `no_session`, `browser_missing`, `session_expired`, `rate_limited`
 | POST | `/api/archive/restore` | restaura backup (aditivo) |
 | DELETE | `/api/archive/accounts/:handle` | **destrutivo**: apaga conta + histórico |
 | GET | `/api/archive/backup` | backup JSON (`argos-local-backup`) |
+| GET | `/api/sweeps` | `{ sweeps }` com itens, próxima execução e último run |
+| POST | `/api/sweeps` | cria varredura (`name`, `enabled`, `recurrence`, `weekdays`, `items`) |
+| PUT | `/api/sweeps/:id` | atualiza a varredura |
+| PUT | `/api/sweeps/:id/enabled` | `{ enabled }` — pausa/ativa |
+| DELETE | `/api/sweeps/:id` | exclui a varredura e o histórico dela |
+| POST | `/api/sweeps/:id/run` | executa agora (manual) |
+| GET | `/api/sweeps/runs` | últimas execuções (`?limit=`) |
+| GET | `/api/sweeps/runs/:id` | detalhe de uma execução com itens e resumos |
+| POST | `/api/sweeps/runs/:id/cancel` | cancela os itens pendentes |
+| GET | `/api/webhooks` | `{ webhooks }` |
+| POST | `/api/webhooks` | cria webhook (`name`, `url`, `enabled`, `events`) |
+| PUT | `/api/webhooks/:id` | atualiza webhook |
+| DELETE | `/api/webhooks/:id` | remove webhook |
+| POST | `/api/webhooks/:id/test` | envia um payload de teste |
 | GET | `/api/favorites` | `{ favorites: string[] }` |
 | PUT/DELETE | `/api/favorites/:handle` | adiciona/remove favorito |
 | GET | `/api/flagged` | `{ flagged: string[] }` — perfis com alerta |
@@ -106,6 +122,9 @@ Erros seguem `{ error: { code, message } }`. Handles são normalizados (minúscu
 - `snapshots`: uma linha por verificação, com contagens; `lists` guarda os arrays de seguidores/seguindo.
 - `favorites`, `archived_profiles`, `manual_profiles`, `notes`: estado local do usuário.
 - `flagged_profiles`: handles marcados com alerta (triângulo vermelho). Funciona para qualquer perfil, inclusive conexões; entra no backup.
+- `sweeps`, `sweep_items`: roteiros agendados, repetição e horários por perfil.
+- `sweep_runs`, `sweep_run_items`: histórico de execuções, status por item, erros e resumos de mudanças.
+- `webhooks`: URLs e eventos (`started`, `error`, `finished`), com último status de entrega.
 - `manual_profiles`: perfil adicionado sem dados (privado). Um scan bem-sucedido limpa o flag manual.
 - Contagens e diffs são sempre derivados das listas; não edite contadores à mão.
 
@@ -128,7 +147,7 @@ Erros seguem `{ error: { code, message } }`. Handles são normalizados (minúscu
 
 ## Interface
 
-Views: **Painel** (resumo e diff), **Perfis** (+ **Arquivados**), **Grafo**, **Histórico**, **Listas**. Diálogos: **Conexão**, **Dados e backup**, **Ajuda**.
+Views: **Painel** (resumo e diff), **Perfis** (+ **Arquivados**), **Grafo**, **Histórico**, **Varreduras**, **Listas**. Diálogos: **Conexão**, **Dados e backup**, **Ajuda**.
 
 No Grafo:
 
@@ -137,6 +156,7 @@ No Grafo:
 - **Investigar**: o botão liga/desliga o recorte; a seta abre a configuração (2+ perfis, modo estrela ou todos os pares, passos). **Sair** restaura o grafo.
 - **Arrasto livre**: física só durante o arrasto; posições ficam salvas.
 - **Alerta**: o triângulo vermelho marca perfis para atenção. Ligue/desligue no card em **Perfis**, na lista de **Listas** ou no painel do **Grafo**; o sinal aparece no avatar e no nó do grafo. O alerta fica salvo no banco e entra no backup.
+- **Varreduras**: roteiros com nome, repetição (uma vez/diária/semanal), itens com @ e horário. O botão **Executar** roda na hora; a seção de execuções mostra diffs por perfil; **Webhooks dos agentes** entrega `started`/`error`/`finished` para OpenCode, Codex ou qualquer URL.
 - Clicar num nó abre o dossiê.
 
 Chaves de `localStorage` (preserve): `argos.activeHandle`, `argos.graph.freeMode`, `argos.graph.positions.v1`, `argos.graph.nodeScale.v1`, `argos.graph.closeness.v1`, `argos.graph.closenessScope.v1`, `argos.graph.globalFilters.v1`, `argos.graph.nodeFilters.v1`.

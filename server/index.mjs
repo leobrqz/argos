@@ -6,6 +6,9 @@ import express from 'express'
 import { createArchiveStore } from './archive-store.mjs'
 import { scanInstagram } from './instagram.mjs'
 import { ScanError, normalizeLimit, normalizeUsername } from './scan-core.mjs'
+import { normalizeSweepInput } from './sweep-core.mjs'
+import { createSweepScheduler } from './sweep-scheduler.mjs'
+import { deliverToWebhooks, postWebhook, testPayload } from './webhooks.mjs'
 import { findFirefoxSession } from './firefox-session.mjs'
 import {
   clearManualSession,
@@ -19,10 +22,16 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PORT = Number(process.env.PORT) || 8787
 const HOST = process.env.HOST || '127.0.0.1'
 const JOB_TTL_MS = 30 * 60 * 1000
+const SCAN_TIMEOUT_MS = Number(process.env.ARGOS_SCAN_TIMEOUT_MS) || 15 * 60 * 1000
 
 const jobs = new Map()
 let activeJobId = null
 const archive = createArchiveStore()
+const scheduler = createSweepScheduler({
+  archive,
+  startScan: startScheduledScan,
+  deliver: (event, payload) => deliverToWebhooks({ archive, event, payload }),
+})
 
 const app = express()
 app.disable('x-powered-by')
@@ -97,11 +106,18 @@ function createJob({ username, limit, cookies }) {
   }
   jobs.set(id, job)
   activeJobId = id
+  const controller = new AbortController()
+  const timeout = setTimeout(() => {
+    job.timedOut = true
+    controller.abort()
+  }, SCAN_TIMEOUT_MS)
+  timeout.unref?.()
 
-  scanInstagram({
+  job.promise = scanInstagram({
     username,
     limit,
     cookies,
+    signal: controller.signal,
     onProgress: (progress) => { job.progress = progress },
   }).then((result) => {
     job.status = 'done'
@@ -113,13 +129,18 @@ function createJob({ username, limit, cookies }) {
       message: 'Verificação concluída.',
     }
     console.log(`[argos] @${username}: ${result.followers.length} seguidores, ${result.following.length} seguindo (${Math.round(result.durationMs / 1000)}s)`)
+    return result
   }).catch((error) => {
     job.status = 'error'
-    job.error = error instanceof ScanError
-      ? { code: error.code, message: error.message }
-      : { code: 'scan_failed', message: 'A verificação falhou. Tente novamente em alguns instantes.' }
-    console.error(`[argos] falha ao verificar @${username}:`, error instanceof ScanError ? `${error.code}: ${error.message}` : error)
+    job.error = job.timedOut
+      ? { code: 'scan_timeout', message: 'A verificação passou do tempo limite e foi encerrada. Tente de novo.' }
+      : error instanceof ScanError
+        ? { code: error.code, message: error.message }
+        : { code: 'scan_failed', message: 'A verificação falhou. Tente novamente em alguns instantes.' }
+    console.error(`[argos] falha ao verificar @${username}:`, job.timedOut ? 'timeout' : error instanceof ScanError ? `${error.code}: ${error.message}` : error)
+    return null
   }).finally(() => {
+    clearTimeout(timeout)
     job.finishedAt = new Date().toISOString()
     if (activeJobId === id) activeJobId = null
     const timer = setTimeout(() => jobs.delete(id), JOB_TTL_MS)
@@ -127,6 +148,27 @@ function createJob({ username, limit, cookies }) {
   })
 
   return job
+}
+
+function startScheduledScan({ username, limit }) {
+  if (activeJobId) {
+    const error = new Error('Já existe uma verificação em andamento. Aguarde ela terminar.')
+    error.code = 'scan_busy'
+    throw error
+  }
+  let session
+  try {
+    session = resolveSession()
+  } catch {
+    session = null
+  }
+  if (!session) {
+    const error = new Error('Nenhuma sessão do Instagram encontrada. Entre no Instagram pelo Firefox e tente de novo.')
+    error.code = 'no_session'
+    throw error
+  }
+  const job = createJob({ username, limit, cookies: session.cookies })
+  return job.promise.then(() => job)
 }
 
 app.get('/api/health', (request, response) => {
@@ -258,6 +300,122 @@ app.delete('/api/archive/accounts/:handle', (request, response) => {
     return response.status(500).json({
       error: { code: 'archive_delete_failed', message: error instanceof Error ? error.message : 'Não consegui apagar este perfil.' },
     })
+  }
+})
+
+app.get('/api/sweeps', (request, response) => {
+  response.json({ sweeps: archive.loadSweeps() })
+})
+
+app.post('/api/sweeps', (request, response) => {
+  try {
+    const input = normalizeSweepInput(request.body)
+    const sweep = archive.saveSweep(null, input)
+    return response.status(201).json(sweep)
+  } catch (error) {
+    return response.status(400).json({
+      error: { code: 'invalid_sweep', message: error instanceof Error ? error.message : 'Não consegui salvar esta varredura.' },
+    })
+  }
+})
+
+app.put('/api/sweeps/:id', (request, response) => {
+  try {
+    if (!archive.loadSweep(request.params.id)) {
+      return response.status(404).json({ error: { code: 'sweep_not_found', message: 'Varredura não encontrada.' } })
+    }
+    const input = normalizeSweepInput(request.body)
+    return response.json(archive.saveSweep(request.params.id, input))
+  } catch (error) {
+    return response.status(400).json({
+      error: { code: 'invalid_sweep', message: error instanceof Error ? error.message : 'Não consegui salvar esta varredura.' },
+    })
+  }
+})
+
+app.put('/api/sweeps/:id/enabled', (request, response) => {
+  try {
+    const enabled = Boolean(request.body?.enabled)
+    return response.json(archive.setSweepEnabled(request.params.id, enabled))
+  } catch (error) {
+    return response.status(400).json({
+      error: { code: 'sweep_toggle_failed', message: error instanceof Error ? error.message : 'Não consegui alterar esta varredura.' },
+    })
+  }
+})
+
+app.delete('/api/sweeps/:id', (request, response) => {
+  const removed = archive.deleteSweep(request.params.id)
+  response.json({ removed })
+})
+
+app.post('/api/sweeps/:id/run', (request, response) => {
+  try {
+    const run = scheduler.runNow(request.params.id)
+    return response.status(202).json(run)
+  } catch (error) {
+    return response.status(409).json({
+      error: { code: 'sweep_run_failed', message: error instanceof Error ? error.message : 'Não consegui iniciar esta varredura.' },
+    })
+  }
+})
+
+app.get('/api/sweeps/runs', (request, response) => {
+  const limit = Math.min(100, Math.max(1, Number(request.query.limit) || 30))
+  response.json({ runs: archive.loadSweepRuns(limit) })
+})
+
+app.get('/api/sweeps/runs/:id', (request, response) => {
+  const run = archive.loadSweepRun(request.params.id)
+  if (!run) return response.status(404).json({ error: { code: 'run_not_found', message: 'Execução não encontrada.' } })
+  return response.json(run)
+})
+
+app.post('/api/sweeps/runs/:id/cancel', (request, response) => {
+  const run = scheduler.cancel(request.params.id)
+  if (!run) return response.status(404).json({ error: { code: 'run_not_found', message: 'Execução não encontrada.' } })
+  return response.json(run)
+})
+
+app.get('/api/webhooks', (request, response) => {
+  response.json({ webhooks: archive.loadWebhooks() })
+})
+
+app.post('/api/webhooks', (request, response) => {
+  try {
+    return response.status(201).json(archive.saveWebhook(null, request.body))
+  } catch (error) {
+    return response.status(400).json({
+      error: { code: 'invalid_webhook', message: error instanceof Error ? error.message : 'Não consegui salvar este webhook.' },
+    })
+  }
+})
+
+app.put('/api/webhooks/:id', (request, response) => {
+  try {
+    return response.json(archive.saveWebhook(request.params.id, request.body))
+  } catch (error) {
+    return response.status(400).json({
+      error: { code: 'invalid_webhook', message: error instanceof Error ? error.message : 'Não consegui salvar este webhook.' },
+    })
+  }
+})
+
+app.delete('/api/webhooks/:id', (request, response) => {
+  response.json({ removed: archive.deleteWebhook(request.params.id) })
+})
+
+app.post('/api/webhooks/:id/test', async (request, response) => {
+  const webhook = archive.loadWebhooks().find((item) => item.id === request.params.id)
+  if (!webhook) return response.status(404).json({ error: { code: 'webhook_not_found', message: 'Webhook não encontrado.' } })
+  try {
+    const result = await postWebhook(webhook, testPayload(webhook))
+    archive.recordWebhookDelivery(webhook.id, result.status, result.ok ? null : `HTTP ${result.status}`)
+    return response.json({ ok: result.ok, status: result.status })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Falha de rede'
+    archive.recordWebhookDelivery(webhook.id, null, message)
+    return response.status(502).json({ error: { code: 'webhook_failed', message } })
   }
 })
 
@@ -406,7 +564,17 @@ const server = app.listen(PORT, HOST, () => {
   if (!fs.existsSync(indexFile)) {
     console.log('[argos] Modo desenvolvimento: abra a interface em http://localhost:5173')
   }
+  archive.seedDefaultWebhooks()
+  scheduler.start()
 })
+
+const shutdown = () => {
+  scheduler.stop()
+  server.close(() => process.exit(0))
+  setTimeout(() => process.exit(0), 1500).unref?.()
+}
+process.on('SIGINT', shutdown)
+process.on('SIGTERM', shutdown)
 
 server.on('error', (error) => {
   if (error.code === 'EADDRINUSE') {

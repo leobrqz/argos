@@ -49,6 +49,21 @@ Perfis públicos funcionam sem seguir a conta. Perfis privados só podem ser lid
 
 O Argos não publica nada, não envia mensagens e não executa ações no perfil. A automação roda em um Firefox local controlado pelo Playwright. Use com moderação: leituras muito frequentes podem ser temporariamente bloqueadas pelo Instagram. Quando o Instagram devolve uma lista incompleta, a verificação repete a leitura e junta os resultados; se ainda faltar gente em relação ao total do perfil, o snapshot é marcado como parcial em vez de gerar mudanças falsas.
 
+## Varreduras agendadas
+
+A página **Varreduras** monta roteiros com nome, repetição e vários perfis, cada um com seu horário. A varredura começa no horário do primeiro item e termina depois que o último item roda; itens no meio esperam a hora certa. A repetição pode ser **uma vez**, **todos os dias** ou **em dias da semana escolhidos**, sempre no fuso deste computador.
+
+- **Executar** roda o roteiro inteiro na hora; **Pausar** mantém tudo salvo sem disparar.
+- Cada execução guarda, por perfil, as contagens antes/depois e as listas de novos e perdidos seguidores, seguindo e mútuos, além de erros e listas parciais.
+- O agendador roda dentro do servidor local; se o Argos reiniciar no meio, a execução é marcada como interrompida e a próxima ocorrência continua agendada.
+- Se já houver uma verificação em andamento, os itens entram na fila em vez de falhar.
+
+### Webhooks para agentes
+
+A seção **Webhooks dos agentes** envia um `POST` JSON quando a varredura **começa**, quando um perfil **falha** e quando ela **termina**. O payload traz `event`, `sweep`, `run`, `item`, `error`, `summary` e `text` com um resumo em markdown pronto para o agente ler.
+
+Rode `npm run dev` (ou `npm run webhooks` se estiver usando `npm start`) para subir o receptor local em `127.0.0.1:8790` e ative os webhooks **OpenCode** e **Codex** na interface. Cada entrega vira um `.json` e um `.md` em `data/agent-inbox/AAAA-MM-DD/`, com histórico em `data/agent-inbox/events.jsonl`. O receptor é opcional: qualquer URL HTTP que aceite JSON funciona.
+
 ## Grafo de relações
 
 A página **Grafo** desenha um canvas force-directed com os perfis monitorados, os favoritos e as conexões de seguidores/seguindo. Verde indica “segue”, terracota indica “é seguido” e dourado indica relação mútua. Arraste os nós, use o scroll para dar zoom, clique em um nó para abrir os detalhes e use a busca para localizar um perfil. O zoom vai de 0,5% a 12.000%. As bolas dos perfis acompanhados mantêm um tamanho mínimo visível, e o @ delas fica sempre escrito embaixo, sem precisar passar o mouse. Os pontinhos das conexões se adaptam ao zoom: quando ficam próximos demais, são distribuídos em uma grade local só no desenho, sem alterar as posições salvas, então nunca se sobrepõem — inclusive durante o arrasto livre. A grade separa os pontinhos por tipo de relação (segue, seguidor, mútuo). O slider **Tamanho dos nós** (15%–400%) ajusta a escala de todos os nós, inclusive os pontinhos menores; a escolha fica salva no navegador.
@@ -73,7 +88,7 @@ O botão de arquivar no card de um perfil remove aquele perfil da lista ativa, d
 
 ## Dados e backups
 
-Perfis, verificações e listas ficam em `data/argos.db`, um banco SQLite local. Reiniciar o servidor, trocar a porta da interface ou fechar o navegador não apaga o histórico.
+Perfis, verificações e listas ficam em `data/argos.db`, um banco SQLite local. Reiniciar o servidor, trocar a porta da interface ou fechar o navegador não apaga o histórico. Varreduras agendadas, webhooks e as últimas execuções também ficam no banco.
 
 Use **Dados e backup → Baixar backup** para guardar uma cópia JSON. **Restaurar um backup** adiciona as verificações ao histórico atual sem substituir os dados existentes.
 

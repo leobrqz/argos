@@ -8,6 +8,7 @@ import {
   ArrowLeftRight,
   ArrowUpRight,
   Archive,
+  CalendarClock,
   Check,
   ChevronDown,
   ChevronRight,
@@ -58,6 +59,7 @@ import {
 import { normalizeHandle } from './relationships'
 import { compareSnapshots } from './diff'
 import { GraphPage } from './GraphPage'
+import { SweepsPage } from './SweepsPage'
 import {
   ApiError,
   clearManualConnection,
@@ -70,7 +72,7 @@ import {
   type ScanProgress,
 } from './api'
 
-type View = 'overview' | 'profiles' | 'archived' | 'graph' | 'history' | 'network'
+type View = 'overview' | 'profiles' | 'archived' | 'graph' | 'history' | 'sweeps' | 'network'
 type Notice = { kind: 'success' | 'error' | 'info'; message: string }
 const numberFormatter = new Intl.NumberFormat('pt-BR')
 const initialProgress: ScanProgress = { stage: 'starting', followers: 0, following: 0, message: 'Preparando a verificação…' }
@@ -1236,17 +1238,18 @@ export default function App() {
   const latest = activeSnapshots[0]
   const previous = activeSnapshots[1]
   const networkSnapshot = networkSnapshotKey ? activeSnapshots.find((snapshot) => snapshot.snapshotKey === networkSnapshotKey) : undefined
-  const pageTitle = view === 'overview' ? 'Painel' : view === 'profiles' ? 'Perfis' : view === 'archived' ? 'Arquivados' : view === 'graph' ? 'Grafo' : view === 'history' ? 'Histórico' : 'Listas'
+  const pageTitle = view === 'overview' ? 'Painel' : view === 'profiles' ? 'Perfis' : view === 'archived' ? 'Arquivados' : view === 'graph' ? 'Grafo' : view === 'history' ? 'Histórico' : view === 'sweeps' ? 'Varreduras' : 'Listas'
   const topbarContext = view === 'profiles'
     ? `${count(activeAccounts.length)} ${activeAccounts.length === 1 ? 'acompanhado' : 'acompanhados'}`
     : view === 'archived' ? `${count(archived.length)} ${archived.length === 1 ? 'arquivado' : 'arquivados'}`
       : view === 'graph' ? 'Relações entre perfis'
-        : activeHandle ? `@${activeHandle}` : ''
+        : view === 'sweeps' ? 'Agendamentos e execuções'
+          : activeHandle ? `@${activeHandle}` : ''
 
   useEffect(() => {
     const historyNewer = activeSnapshots.find((snapshot) => snapshot.snapshotKey === newerKey) ?? activeSnapshots[0]
     const historyOlder = activeSnapshots.find((snapshot) => snapshot.snapshotKey === olderKey) ?? activeSnapshots[1]
-    const keys = view === 'profiles' || view === 'graph'
+    const keys = view === 'profiles' || view === 'graph' || view === 'sweeps'
       ? []
       : view === 'history'
         ? [historyOlder?.snapshotKey, historyNewer?.snapshotKey]
@@ -1621,6 +1624,7 @@ export default function App() {
           <button className={`nav-link ${view === 'profiles' || view === 'archived' ? 'is-active' : ''}`} onClick={() => setView('profiles')}><Users size={16} /><span>Perfis</span></button>
           <button className={`nav-link ${view === 'graph' ? 'is-active' : ''}`} onClick={() => setView('graph')}><Network size={16} /><span>Grafo</span></button>
           <button className={`nav-link ${view === 'history' ? 'is-active' : ''}`} onClick={goToHistory}><History size={16} /><span>Histórico</span>{activeSnapshots.length > 0 && <span className="nav-count">{count(activeSnapshots.length)}</span>}</button>
+          <button className={`nav-link ${view === 'sweeps' ? 'is-active' : ''}`} onClick={() => setView('sweeps')}><CalendarClock size={16} /><span>Varreduras</span></button>
           <button className={`nav-link ${view === 'network' ? 'is-active' : ''}`} onClick={goToNetwork}><UsersRound size={16} /><span>Listas</span></button>
         </nav>
         <div className="sidebar-bottom">
@@ -1647,6 +1651,7 @@ export default function App() {
             {view === 'archived' && <ArchivedPage archived={archived} flagged={flagged} accounts={accounts} snapshots={snapshots} onUnarchive={handleUnarchive} onBack={() => setView('profiles')} />}
             {view === 'graph' && <GraphPage accounts={activeAccounts} favorites={favorites.filter((handle) => !archived.includes(handle))} flagged={flagged} archived={archived} snapshots={snapshots} onScan={beginScan} onScanProfile={beginScanFor} onToggleFavorite={toggleFavorite} onToggleFlag={toggleFlag} onOpenProfile={setAccount} />}
             {view === 'history' && <HistoryPage snapshots={activeSnapshots} olderKey={olderKey} newerKey={newerKey} setOlderKey={setOlderKey} setNewerKey={setNewerKey} lists={listsByKey} onOpenSnapshot={openSnapshotLists} onScan={beginScan} />}
+            {view === 'sweeps' && <SweepsPage />}
             {view === 'network' && <NetworkPage snapshots={snapshots.filter((snapshot) => !archived.includes(snapshot.accountHandle))} selectedKey={networkSnapshot?.snapshotKey ?? ''} selectedLists={networkSnapshot ? listsByKey[networkSnapshot.snapshotKey] : undefined} favorites={favorites} flagged={flagged} onToggleFavorite={toggleFavorite} onToggleFlag={toggleFlag} onSelectSnapshot={openSnapshotLists} onBack={() => setNetworkSnapshotKey('')} onScan={beginScan} connection={connection} onOpenConnection={openConnection} />}
           </div>
         )}

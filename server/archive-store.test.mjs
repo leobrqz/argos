@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createArchiveStore } from './archive-store.mjs'
+import { normalizeSweepInput } from './sweep-core.mjs'
 
 let directory
 let store
@@ -269,5 +270,78 @@ describe('local archive store', () => {
       private: false,
       hasData: true,
     })
+  })
+
+  it('persists sweeps, runs and webhooks, including backup round-trips', () => {
+    const sweep = store.saveSweep(null, normalizeSweepInput({
+      name: 'Rotina diária',
+      recurrence: 'daily',
+      items: [
+        { handle: 'bia', time: '10:00' },
+        { handle: 'ana', time: '09:00' },
+      ],
+    }))
+    expect(sweep.items.map((item) => item.handle)).toEqual(['ana', 'bia'])
+    expect(sweep.nextRunAt).toBeGreaterThan(Date.now())
+    expect(store.loadSweeps()).toHaveLength(1)
+
+    const run = store.createSweepRun({
+      sweep,
+      trigger: 'manual',
+      scheduledFor: Date.now(),
+      items: [
+        { itemId: sweep.items[0].id, handle: 'ana', time: '09:00', limit: 5000, scheduledAt: Date.now() },
+        { itemId: sweep.items[1].id, handle: 'bia', time: '10:00', limit: 5000, scheduledAt: Date.now() + 1 },
+      ],
+    })
+    expect(store.loadSweepRuns()).toHaveLength(1)
+    store.updateSweepRunItem(run.items[0].id, { status: 'done', startedAt: 1, finishedAt: 2, summary: { handle: 'ana' } })
+    store.updateSweepRun(run.id, { status: 'partial', finishedAt: 3, summary: { total: 2, done: 1, failed: 1 } })
+    expect(store.loadSweepRun(run.id)).toMatchObject({
+      status: 'partial',
+      summary: { total: 2, done: 1, failed: 1 },
+    })
+    expect(store.loadSweepRun(run.id).items[0]).toMatchObject({ status: 'done', summary: { handle: 'ana' } })
+
+    const hook = store.saveWebhook(null, {
+      name: 'Agente',
+      url: 'http://127.0.0.1:9999/hook',
+      enabled: true,
+      events: ['finished', 'started', 'invalid'],
+    })
+    expect(hook.events).toEqual(['finished', 'started'])
+    store.recordWebhookDelivery(hook.id, 200, null)
+    expect(store.loadWebhooks()[0]).toMatchObject({ lastStatus: 200, lastError: null })
+
+    const backup = store.createBackup()
+    expect(backup.sweeps).toHaveLength(1)
+    expect(backup.webhooks).toHaveLength(1)
+
+    store.deleteSweep(sweep.id)
+    expect(store.loadSweeps()).toHaveLength(0)
+    expect(store.loadSweepRuns()).toHaveLength(0)
+    store.deleteWebhook(hook.id)
+    expect(store.loadWebhooks()).toHaveLength(0)
+
+    store.restoreBackup(backup)
+    expect(store.loadSweeps()).toHaveLength(1)
+    expect(store.loadWebhooks()).toHaveLength(1)
+
+    store.seedDefaultWebhooks()
+    expect(store.loadWebhooks()).toHaveLength(1)
+    store.deleteWebhook(store.loadWebhooks()[0].id)
+    store.seedDefaultWebhooks()
+    expect(store.loadWebhooks()).toHaveLength(0)
+  })
+
+  it('seeds the default agent webhooks only once', () => {
+    expect(store.loadWebhooks()).toHaveLength(0)
+    store.seedDefaultWebhooks()
+    const seeded = store.loadWebhooks()
+    expect(seeded.map((webhook) => webhook.name)).toEqual(['OpenCode', 'Codex'])
+    expect(seeded.every((webhook) => webhook.enabled === false)).toBe(true)
+    store.deleteWebhook(seeded[0].id)
+    store.seedDefaultWebhooks()
+    expect(store.loadWebhooks()).toHaveLength(1)
   })
 })

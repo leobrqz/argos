@@ -2215,6 +2215,13 @@ export function GraphPage({
                 </div>
               )}
 
+              {dossier?.identity?.formerHandles && dossier.identity.formerHandles.length > 0 && (
+                <div className="dossier-identity">
+                  <span>Já usou</span>
+                  <strong>{dossier.identity.formerHandles.map((handle) => `@${handle}`).join(', ')}</strong>
+                </div>
+              )}
+
               {dossierLoading && <div className="dossier-loading"><span className="spinner spinner--dark" /> Carregando dossiê…</div>}
               {dossierError && <p className="graph-panel__note dossier-error">{dossierError}</p>}
               {(selectedNode.private || dossier?.private) && (

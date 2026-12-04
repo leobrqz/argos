@@ -1,4 +1,5 @@
 import { buildRunSummary, computeRunSchedule, manualRunSchedule, summarizeChange, webhookPayload } from './sweep-core.mjs'
+import { radarPayload } from './radar-core.mjs'
 
 const BUSY_RETRY_MS = 5000
 
@@ -146,8 +147,8 @@ export function createSweepScheduler({
         sourceFiles: ['varredura agendada'],
         truncated: result.truncated,
         limitedByInstagram: result.limitedByInstagram,
+        userId: result.profile?.userId,
       })
-      const { summarizeChange } = await import('./sweep-core.mjs')
       const summary = summarizeChange({
         handle: next.handle,
         before: previous,
@@ -163,6 +164,8 @@ export function createSweepScheduler({
         summary,
       })
       setStateStatus(state, next.runItemId, 'done')
+      const radar = archive.refreshRadar()
+      if (radar.changes.length > 0) void deliver('radar', radarPayload(radar))
     } catch (error) {
       const code = error?.code ?? ''
       if (code === 'scan_busy' && next.attempts < 6) {

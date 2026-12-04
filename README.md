@@ -86,7 +86,7 @@ Favoritos podem ser marcados com a estrela na visualização das listas. Eles ap
 
 ## Atividade
 
-A página **Atividade** reúne em um só feed tudo que mudou entre as verificações de todos os perfis: novos e perdidos seguidores, quem passou a seguir ou deixou de seguir e mútuos que começaram ou terminaram. Dá para filtrar por perfil, tipo e período (7/30/90 dias ou tudo), buscar um @, abrir o painel da conta e marcar tudo como visto. O feed ignora verificações parciais para não inventar mudanças, agrupa por dia e pode ser copiado em markdown.
+A página **Atividade** reúne em um só feed tudo que mudou entre as verificações de todos os perfis: novos e perdidos seguidores, quem passou a seguir ou deixou de seguir e mútuos que começaram ou terminaram. Dá para filtrar por perfil, tipo e período (7/30/90 dias ou tudo), buscar um @, abrir o painel da conta e marcar tudo como visto. O feed ignora verificações parciais para não inventar mudanças, agrupa por dia e pode ser copiado em markdown. A seção **Trocas de @** mostra quando um perfil monitorado mudou de nome de usuário, detectado pelo ID do Instagram.
 
 ## Comparar
 
@@ -95,6 +95,22 @@ A página **Comparar** cruza de 2 a 6 perfis monitorados e mostra, lado a lado, 
 ## Central de alertas
 
 A página **Alertas** separa os perfis em **Perigo** e **Atenção**, com o motivo do alerta, a nota/tags do dossiê, as últimas contagens e a data da última alteração. Ligue o triângulo em qualquer lugar do app ou adicione um alerta por aqui, com nível e motivo; editar o nível muda a cor do selo no grafo. O nível, o motivo e a data entram no backup.
+
+## Radar
+
+A página **Radar** acompanha qualquer `@` mesmo sem monitorar o perfil. Para cada handle, o Argos guarda em quais perfis acompanhados ele aparece e com qual relação (seguidor, seguindo ou mútuo). Quando ele aparece, some ou muda de relação, o radar registra a mudança no histórico da página e pode disparar o evento **Radar** nos webhooks. O **Atualizar agora** recalcula na hora, e pausar mantém o handle salvo sem gerar eventos.
+
+## Busca global (Ctrl+K)
+
+O atalho **Ctrl+K** (ou o botão **Buscar** na sidebar) abre uma paleta para navegar entre páginas, iniciar uma verificação, abrir backup/conexão/ajuda e buscar por perfis monitorados, notas, alertas e handles do radar. Use as setas e **Enter** para abrir; **Esc** fecha.
+
+## Crescimento e churn
+
+O **Painel** de cada perfil ganhou o gráfico **Evolução do perfil**: linhas de seguidores, seguindo e mútuos ao longo das verificações e barras de quem entrou/saiu a cada intervalo, com filtros de 30/90 dias ou tudo. A seção também mostra o saldo do período e, quando detectado, os @ antigos daquele perfil.
+
+## Trocas de @
+
+Cada verificação salva o ID interno do perfil do Instagram. Se o mesmo ID aparecer depois com outro nome de usuário, o Argos registra a troca, mostra `@antigo → @novo` na Atividade, nos gráficos do perfil e no dossiê. O histórico antigo continua no @ anterior; a troca é um aviso, não uma fusão automática de dados.
 
 ## Arquivados
 
@@ -113,6 +129,7 @@ Na primeira execução desta versão, o Argos tenta importar automaticamente um 
 - `server/index.mjs` — API local, fila de verificações e arquivos estáticos de produção.
 - `server/archive-store.mjs` — banco SQLite com perfis, verificações, listas, favoritos e cache incremental do grafo.
 - `server/instagram.mjs` — automação Playwright e paginação das listas.
+- `server/radar-core.mjs` — presença e diffs do radar de handles.
 - `server/firefox-session.mjs` — leitura local dos cookies do Firefox.
 - `server/session-store.mjs` — sessão manual opcional em `data/session.json`.
 - `server/scan-core.mjs` — normalização, extração de perfil e paginação testável.
@@ -126,10 +143,14 @@ Na primeira execução desta versão, o Argos tenta importar automaticamente um 
 - `src/api.ts` — cliente da API local.
 - `src/relationships.ts` — normalização de `@`, links e listas.
 - `src/db.ts` — cliente do arquivo local, favoritos, grafo, backup e migração do histórico antigo.
+- `src/activity.ts`, `src/compare.ts`, `src/alerts.ts`, `src/radar.ts`, `src/identity.ts`, `src/search.ts`, `src/history.ts` — clientes das visões derivadas.
 - `src/App.tsx` — painel, comparações, histórico, listas e diálogos.
 - `src/ActivityPage.tsx` — feed global de atividade.
 - `src/ComparePage.tsx` — comparação lado a lado.
 - `src/AlertsPage.tsx` — central de alertas.
+- `src/RadarPage.tsx` — radar de handles.
+- `src/ProfileCharts.tsx` — gráficos de crescimento e churn.
+- `src/CommandPalette.tsx` — busca global Ctrl+K.
 - `src/SweepsPage.tsx` — varreduras agendadas e webhooks.
 - `src/GraphPage.tsx` — canvas force-directed, clusters, comunidades, zoom, arraste e painel de detalhes.
 - `src/styles.css` — interface responsiva.

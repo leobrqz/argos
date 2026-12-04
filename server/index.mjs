@@ -10,6 +10,7 @@ import { normalizeSweepInput } from './sweep-core.mjs'
 import { ACTIVITY_TYPES } from './activity-core.mjs'
 import { createSweepScheduler } from './sweep-scheduler.mjs'
 import { deliverToWebhooks, postWebhook, testPayload } from './webhooks.mjs'
+import { radarPayload } from './radar-core.mjs'
 import { findFirefoxSession } from './firefox-session.mjs'
 import {
   clearManualSession,
@@ -172,6 +173,14 @@ function startScheduledScan({ username, limit }) {
   return job.promise.then(() => job)
 }
 
+async function refreshRadarAndNotify() {
+  const result = archive.refreshRadar()
+  if (result.changes.length > 0) {
+    await deliverToWebhooks({ archive, event: 'radar', payload: radarPayload(result) })
+  }
+  return result
+}
+
 app.get('/api/health', (request, response) => {
   response.json({ ok: true })
 })
@@ -263,6 +272,7 @@ app.get('/api/archive/lists/:snapshotKey', (request, response) => {
 app.post('/api/archive/snapshots', (request, response) => {
   try {
     const snapshot = archive.saveSnapshot(request.body?.handle, request.body)
+    void refreshRadarAndNotify()
     return response.status(201).json(snapshot)
   } catch (error) {
     return response.status(400).json({
@@ -539,6 +549,68 @@ app.get('/api/compare', (request, response) => {
       error: { code: 'compare_failed', message: error instanceof Error ? error.message : 'Não consegui comparar os perfis.' },
     })
   }
+})
+
+app.get('/api/history/:handle', (request, response) => {
+  const history = archive.getProfileHistory(request.params.handle)
+  if (!history) return response.status(404).json({ error: { code: 'history_not_found', message: 'Perfil não encontrado ou arquivado.' } })
+  return response.json(history)
+})
+
+app.get('/api/search', (request, response) => {
+  const query = String(request.query.q ?? '')
+  const limit = Math.min(50, Math.max(1, Number(request.query.limit) || 20))
+  response.json(archive.search(query, limit))
+})
+
+app.get('/api/radar', (request, response) => {
+  response.json({ handles: archive.loadRadar(), events: archive.loadRadarEvents(60) })
+})
+
+app.get('/api/radar/events', (request, response) => {
+  response.json({ events: archive.loadRadarEvents(Number(request.query.limit) || 60) })
+})
+
+app.post('/api/radar', (request, response) => {
+  try {
+    const handle = archive.addRadarHandle(request.body?.handle, request.body?.note)
+    return response.status(201).json(handle)
+  } catch (error) {
+    return response.status(400).json({
+      error: { code: 'invalid_radar_handle', message: error instanceof Error ? error.message : 'Não consegui adicionar ao radar.' },
+    })
+  }
+})
+
+app.put('/api/radar/:handle', (request, response) => {
+  try {
+    return response.json(archive.updateRadarHandle(request.params.handle, request.body ?? {}))
+  } catch (error) {
+    return response.status(400).json({
+      error: { code: 'radar_update_failed', message: error instanceof Error ? error.message : 'Não consegui atualizar este handle.' },
+    })
+  }
+})
+
+app.delete('/api/radar/:handle', (request, response) => {
+  response.json({ removed: archive.deleteRadarHandle(request.params.handle) })
+})
+
+app.post('/api/radar/refresh', async (request, response) => {
+  try {
+    const result = await refreshRadarAndNotify()
+    return response.json({ ...result, handles: archive.loadRadar(), events: archive.loadRadarEvents(60) })
+  } catch (error) {
+    return response.status(500).json({
+      error: { code: 'radar_refresh_failed', message: error instanceof Error ? error.message : 'Não consegui atualizar o radar.' },
+    })
+  }
+})
+
+app.get('/api/identity-changes', (request, response) => {
+  const limit = Math.min(300, Math.max(1, Number(request.query.limit) || 50))
+  const since = Math.max(0, Number(request.query.since) || 0)
+  response.json({ changes: archive.loadIdentityChanges(limit, since) })
 })
 
 app.get('/api/alerts', (request, response) => {

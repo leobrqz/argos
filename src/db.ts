@@ -157,6 +157,12 @@ export type Dossier = {
   private: boolean
   flagged: boolean
   alert: { level: AlertLevel; reason: string; updatedAt: number } | null
+  identity: {
+    userId: string
+    handle: string
+    formerHandles: string[]
+    changes: Array<{ from: string; to: string; at: number }>
+  } | null
   hasData: boolean
   followersCount: number | null
   followingCount: number | null

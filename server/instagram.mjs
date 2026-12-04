@@ -6,6 +6,7 @@ import {
   ScanError,
   collectConnections,
   extractProfileUser,
+  normalizeUsername,
   sleep,
 } from './scan-core.mjs'
 
@@ -218,6 +219,18 @@ export async function scanInstagram({ username, limit, cookies, onProgress, sign
         throw new ScanError('session_expired', 'Sua sessão do Instagram expirou. Entre novamente pelo Firefox e repita a verificação.')
       }
       throw new ScanError('profile_not_found', 'Não encontrei esse perfil no Instagram. Confira o @ ou o link.')
+    }
+
+    const resolvedUsername = (() => {
+      try {
+        const segment = new URL(page.url()).pathname.split('/').filter(Boolean)[0]
+        return normalizeUsername(String(segment ?? ''))
+      } catch {
+        return null
+      }
+    })()
+    if (resolvedUsername && resolvedUsername !== String(profileUser.username ?? '').toLowerCase()) {
+      profileUser = { ...profileUser, username: resolvedUsername }
     }
 
     const userId = profileUser.id

@@ -349,4 +349,53 @@ describe('local archive store', () => {
     store.seedDefaultWebhooks()
     expect(store.loadWebhooks()).toHaveLength(1)
   })
+
+  it('tracks radar changes, username changes, history and search', () => {
+    store.saveSnapshot('ana', {
+      followers: ['alvo'],
+      following: [],
+      sourceFiles: ['varredura ao vivo'],
+      userId: 'u1',
+    })
+    expect(store.addRadarHandle('alvo', 'handle de teste')).toMatchObject({
+      handle: 'alvo',
+      current: [{ account: 'ana', relation: 'follower' }],
+    })
+    expect(store.refreshRadar().changes).toHaveLength(0)
+
+    store.saveSnapshot('ana', {
+      followers: [],
+      following: ['alvo'],
+      sourceFiles: ['varredura ao vivo'],
+      userId: 'u1',
+    })
+    expect(store.refreshRadar().changes).toEqual([
+      { handle: 'alvo', account: 'ana', type: 'relation-changed', from: 'follower', to: 'following' },
+    ])
+    const history = store.getProfileHistory('ana')
+    expect(history.series).toHaveLength(2)
+    expect(history.series[1]).toMatchObject({ lostFollowers: 1, newFollowing: 1, followers: 0, following: 1 })
+
+    store.saveSnapshot('ana_nova', {
+      followers: [],
+      following: [],
+      sourceFiles: ['varredura ao vivo'],
+      userId: 'u1',
+    })
+    expect(store.loadIdentityChanges()[0]).toMatchObject({ userId: 'u1', from: 'ana', to: 'ana_nova' })
+    expect(store.getIdentity('ana_nova')).toMatchObject({ userId: 'u1', formerHandles: ['ana'] })
+
+    const backup = store.createBackup()
+    expect(backup.radar).toEqual([expect.objectContaining({ handle: 'alvo' })])
+    expect(backup.identities[0]).toMatchObject({ userId: 'u1', handle: 'ana_nova' })
+    expect(backup.usernameChanges[0]).toMatchObject({ from: 'ana', to: 'ana_nova' })
+
+    store.saveNotes('alvo', { note: 'nota do alvo', tags: ['teste'] })
+    store.saveAlert('alvo', { level: 'danger', reason: 'motivo do alerta' })
+    const search = store.search('alvo')
+    expect(search.notes[0]).toMatchObject({ handle: 'alvo', note: 'nota do alvo' })
+    expect(search.alerts[0]).toMatchObject({ handle: 'alvo', level: 'danger' })
+    expect(search.radar[0]).toMatchObject({ handle: 'alvo' })
+    expect(store.search('ana_nova').profiles[0]).toMatchObject({ handle: 'ana_nova' })
+  })
 })

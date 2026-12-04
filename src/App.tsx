@@ -24,6 +24,7 @@ import {
   PlugZap,
   Plus,
   RefreshCw,
+  Radar,
   Rss,
   ScanLine,
   Search,
@@ -65,6 +66,10 @@ import { SweepsPage } from './SweepsPage'
 import { ActivityPage } from './ActivityPage'
 import { ComparePage } from './ComparePage'
 import { AlertsPage } from './AlertsPage'
+import { RadarPage } from './RadarPage'
+import { ProfileCharts } from './ProfileCharts'
+import { CommandPalette } from './CommandPalette'
+import { loadProfileHistory, type ProfileHistory } from './history'
 import {
   ApiError,
   clearManualConnection,
@@ -77,7 +82,7 @@ import {
   type ScanProgress,
 } from './api'
 
-type View = 'overview' | 'profiles' | 'archived' | 'graph' | 'history' | 'activity' | 'compare' | 'alerts' | 'sweeps' | 'network'
+type View = 'overview' | 'profiles' | 'archived' | 'graph' | 'history' | 'activity' | 'compare' | 'alerts' | 'radar' | 'sweeps' | 'network'
 type Notice = { kind: 'success' | 'error' | 'info'; message: string }
 const numberFormatter = new Intl.NumberFormat('pt-BR')
 const initialProgress: ScanProgress = { stage: 'starting', followers: 0, following: 0, message: 'Preparando a verificação…' }
@@ -603,6 +608,7 @@ function Overview({
   account,
   latestLists,
   previousLists,
+  history,
   onGoToHistory,
   onScan,
   connection,
@@ -613,6 +619,7 @@ function Overview({
   account?: ProfileAccount
   latestLists: SnapshotLists | undefined
   previousLists: SnapshotLists | undefined
+  history: ProfileHistory | null
   onGoToHistory: () => void
   onScan: () => void
   connection: ConnectionStatus
@@ -659,6 +666,7 @@ function Overview({
         <div className="scan-limit-note"><Info size={15} /><div><strong>Listas parciais</strong><p>{latest.limitedByInstagram ? 'O Instagram limitou quantos perfis desta conta podem ser vistos.' : 'O Instagram não devolveu todos os perfis desta conta ou o limite escolhido foi atingido.'} Tente verificar de novo ou aumente o limite.</p></div></div>
       )}
       <SnapshotComparison current={latest} previous={previous} currentLists={latestLists} previousLists={previousLists} onGoToHistory={onGoToHistory} />
+      <ProfileCharts history={history} />
     </div>
   )
 }
@@ -1152,6 +1160,7 @@ function SnapshotListView({
 export default function App() {
   const [accounts, setAccounts] = useState<ProfileAccount[]>([])
   const [snapshots, setSnapshots] = useState<Snapshot[]>([])
+  const [profileHistory, setProfileHistory] = useState<ProfileHistory | null>(null)
   const [listsByKey, setListsByKey] = useState<Record<string, SnapshotLists>>({})
   const [activeHandle, setActiveHandle] = useState('')
   const [view, setView] = useState<View>('overview')
@@ -1176,6 +1185,7 @@ export default function App() {
   const [olderKey, setOlderKey] = useState('')
   const [newerKey, setNewerKey] = useState('')
   const [networkSnapshotKey, setNetworkSnapshotKey] = useState('')
+  const [paletteOpen, setPaletteOpen] = useState(false)
   const restoreInputRef = useRef<HTMLInputElement>(null)
 
   const reload = async () => {
@@ -1207,10 +1217,34 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setPaletteOpen((value) => !value)
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  useEffect(() => {
     if (activeHandle) {
       try { localStorage.setItem('argos.activeHandle', activeHandle) } catch { /* O histórico funciona sem persistir a seleção. */ }
     }
   }, [activeHandle])
+
+  useEffect(() => {
+    if (!activeHandle) {
+      setProfileHistory(null)
+      return
+    }
+    let cancelled = false
+    setProfileHistory(null)
+    loadProfileHistory(activeHandle)
+      .then((history) => { if (!cancelled) setProfileHistory(history) })
+      .catch(() => { if (!cancelled) setProfileHistory({ handle: activeHandle, series: [], identity: null }) })
+    return () => { cancelled = true }
+  }, [activeHandle, snapshots])
 
   useEffect(() => {
     if (!activeHandle || !archived.includes(activeHandle)) return
@@ -1243,7 +1277,7 @@ export default function App() {
   const latest = activeSnapshots[0]
   const previous = activeSnapshots[1]
   const networkSnapshot = networkSnapshotKey ? activeSnapshots.find((snapshot) => snapshot.snapshotKey === networkSnapshotKey) : undefined
-  const pageTitle = view === 'overview' ? 'Painel' : view === 'profiles' ? 'Perfis' : view === 'archived' ? 'Arquivados' : view === 'graph' ? 'Grafo' : view === 'history' ? 'Histórico' : view === 'activity' ? 'Atividade' : view === 'compare' ? 'Comparar' : view === 'alerts' ? 'Alertas' : view === 'sweeps' ? 'Varreduras' : 'Listas'
+  const pageTitle = view === 'overview' ? 'Painel' : view === 'profiles' ? 'Perfis' : view === 'archived' ? 'Arquivados' : view === 'graph' ? 'Grafo' : view === 'history' ? 'Histórico' : view === 'activity' ? 'Atividade' : view === 'compare' ? 'Comparar' : view === 'alerts' ? 'Alertas' : view === 'radar' ? 'Radar' : view === 'sweeps' ? 'Varreduras' : 'Listas'
   const topbarContext = view === 'profiles'
     ? `${count(activeAccounts.length)} ${activeAccounts.length === 1 ? 'acompanhado' : 'acompanhados'}`
     : view === 'archived' ? `${count(archived.length)} ${archived.length === 1 ? 'arquivado' : 'arquivados'}`
@@ -1251,13 +1285,14 @@ export default function App() {
         : view === 'activity' ? 'Mudanças entre verificações'
           : view === 'compare' ? 'Audiências lado a lado'
             : view === 'alerts' ? `${count(flagged.length)} ${flagged.length === 1 ? 'sinalizado' : 'sinalizados'}`
-              : view === 'sweeps' ? 'Agendamentos e execuções'
-                : activeHandle ? `@${activeHandle}` : ''
+              : view === 'radar' ? 'Handles sob observação'
+                : view === 'sweeps' ? 'Agendamentos e execuções'
+                  : activeHandle ? `@${activeHandle}` : ''
 
   useEffect(() => {
     const historyNewer = activeSnapshots.find((snapshot) => snapshot.snapshotKey === newerKey) ?? activeSnapshots[0]
     const historyOlder = activeSnapshots.find((snapshot) => snapshot.snapshotKey === olderKey) ?? activeSnapshots[1]
-    const keys = view === 'profiles' || view === 'graph' || view === 'sweeps' || view === 'activity' || view === 'compare' || view === 'alerts'
+    const keys = view === 'profiles' || view === 'graph' || view === 'sweeps' || view === 'activity' || view === 'compare' || view === 'alerts' || view === 'radar'
       ? []
       : view === 'history'
         ? [historyOlder?.snapshotKey, historyNewer?.snapshotKey]
@@ -1486,6 +1521,7 @@ export default function App() {
               sourceFiles: ['varredura ao vivo'],
               truncated: result.truncated,
               limitedByInstagram: result.limitedByInstagram,
+              userId: result.profile.userId,
             })
             await reload()
             setActiveHandle(handle)
@@ -1631,6 +1667,9 @@ export default function App() {
             </label>
           </div>
         )}
+        <button className="sidebar-search" onClick={() => setPaletteOpen(true)}>
+          <Search size={14} /><span>Buscar</span><kbd>Ctrl K</kbd>
+        </button>
         <nav className="primary-nav" aria-label="Navegação principal">
           <button className={`nav-link ${view === 'overview' ? 'is-active' : ''}`} onClick={() => setView('overview')}><Activity size={16} /><span>Painel</span></button>
           <button className={`nav-link ${view === 'profiles' || view === 'archived' ? 'is-active' : ''}`} onClick={() => setView('profiles')}><Users size={16} /><span>Perfis</span></button>
@@ -1639,6 +1678,7 @@ export default function App() {
           <button className={`nav-link ${view === 'activity' ? 'is-active' : ''}`} onClick={() => setView('activity')}><Rss size={16} /><span>Atividade</span></button>
           <button className={`nav-link ${view === 'compare' ? 'is-active' : ''}`} onClick={() => setView('compare')}><GitCompareArrows size={16} /><span>Comparar</span></button>
           <button className={`nav-link ${view === 'alerts' ? 'is-active' : ''}`} onClick={() => setView('alerts')}><TriangleAlert size={16} /><span>Alertas</span>{flagged.length > 0 && <span className="nav-count">{count(flagged.length)}</span>}</button>
+          <button className={`nav-link ${view === 'radar' ? 'is-active' : ''}`} onClick={() => setView('radar')}><Radar size={16} /><span>Radar</span></button>
           <button className={`nav-link ${view === 'sweeps' ? 'is-active' : ''}`} onClick={() => setView('sweeps')}><CalendarClock size={16} /><span>Varreduras</span></button>
           <button className={`nav-link ${view === 'network' ? 'is-active' : ''}`} onClick={goToNetwork}><UsersRound size={16} /><span>Listas</span></button>
         </nav>
@@ -1661,7 +1701,7 @@ export default function App() {
         {!ready ? <div className="loading-page"><span className="spinner spinner--large" /><p>Abrindo o arquivo local…</p></div> : (
           <div className={view === 'graph' ? 'page-content page-content--graph' : 'page-content'}>
             {notice && <div className={`notice notice--${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>{noticeIcon}<span>{notice.message}</span><button aria-label="Dispensar aviso" onClick={() => setNotice(null)}><X size={14} /></button></div>}
-            {view === 'overview' && <Overview latest={latest} previous={previous} account={activeAccount} latestLists={latest ? listsByKey[latest.snapshotKey] : undefined} previousLists={previous ? listsByKey[previous.snapshotKey] : undefined} onGoToHistory={goToHistory} onScan={beginScan} connection={connection} onOpenConnection={openConnection} />}
+            {view === 'overview' && <Overview latest={latest} previous={previous} account={activeAccount} latestLists={latest ? listsByKey[latest.snapshotKey] : undefined} previousLists={previous ? listsByKey[previous.snapshotKey] : undefined} history={profileHistory} onGoToHistory={goToHistory} onScan={beginScan} connection={connection} onOpenConnection={openConnection} />}
             {view === 'profiles' && <ProfilesPage accounts={activeAccounts} snapshots={snapshots} favorites={favorites} flagged={flagged} archived={archived} onOpenProfile={setAccount} onToggleFavorite={toggleFavorite} onToggleFlag={toggleFlag} onArchive={handleArchive} onOpenArchived={() => setView('archived')} onScan={beginScan} onScanProfile={beginScanFor} connection={connection} onOpenConnection={openConnection} />}
             {view === 'archived' && <ArchivedPage archived={archived} flagged={flagged} accounts={accounts} snapshots={snapshots} onUnarchive={handleUnarchive} onBack={() => setView('profiles')} />}
             {view === 'graph' && <GraphPage accounts={activeAccounts} favorites={favorites.filter((handle) => !archived.includes(handle))} flagged={flagged} archived={archived} snapshots={snapshots} onScan={beginScan} onScanProfile={beginScanFor} onToggleFavorite={toggleFavorite} onToggleFlag={toggleFlag} onOpenProfile={setAccount} />}
@@ -1669,12 +1709,24 @@ export default function App() {
             {view === 'activity' && <ActivityPage accounts={activeAccounts.map((account) => account.handle)} onOpenProfile={setAccount} />}
             {view === 'compare' && <ComparePage accounts={activeAccounts.map((account) => account.handle)} favorites={favorites.filter((handle) => !archived.includes(handle))} />}
             {view === 'alerts' && <AlertsPage accounts={activeAccounts.map((account) => account.handle)} onFlagsChanged={reloadFlags} />}
+            {view === 'radar' && <RadarPage accounts={activeAccounts.map((account) => account.handle)} onOpenProfile={setAccount} />}
             {view === 'sweeps' && <SweepsPage profiles={activeAccounts.map((account) => account.handle)} favorites={favorites.filter((handle) => !archived.includes(handle))} />}
             {view === 'network' && <NetworkPage snapshots={snapshots.filter((snapshot) => !archived.includes(snapshot.accountHandle))} selectedKey={networkSnapshot?.snapshotKey ?? ''} selectedLists={networkSnapshot ? listsByKey[networkSnapshot.snapshotKey] : undefined} favorites={favorites} flagged={flagged} onToggleFavorite={toggleFavorite} onToggleFlag={toggleFlag} onSelectSnapshot={openSnapshotLists} onBack={() => setNetworkSnapshotKey('')} onScan={beginScan} connection={connection} onOpenConnection={openConnection} />}
           </div>
         )}
       </main>
       <ScanDialog isOpen={scanOpen} initialHandle={scanTarget || activeHandle} onClose={closeScan} onScan={handleStartScan} onAddManual={handleAddManual} scanning={scanning} error={scanError} progress={progress} connection={connection} onOpenConnection={openConnection} />
+      <CommandPalette
+        open={paletteOpen}
+        accounts={activeAccounts.map((account) => account.handle)}
+        onClose={() => setPaletteOpen(false)}
+        onNavigate={(next) => setView(next as View)}
+        onOpenProfile={setAccount}
+        onNewScan={beginScan}
+        onOpenData={() => setDataOpen(true)}
+        onOpenConnection={openConnection}
+        onOpenHelp={() => setHelpOpen(true)}
+      />
       <ConnectionDialog isOpen={connectionOpen} onClose={() => setConnectionOpen(false)} connection={connection} busy={connectionBusy} error={connectionError} onDetect={refreshConnection} onSaveManual={handleSaveManual} onClearManual={handleClearManual} />
       <HelpDialog isOpen={helpOpen} onClose={() => setHelpOpen(false)} onOpenConnection={openConnection} />
       <DataDialog isOpen={dataOpen} onClose={() => setDataOpen(false)} onExport={handleExport} onRestoreFile={handleRestore} onRemove={handleRemoveAccount} activeHandle={activeHandle} snapshotCount={activeSnapshots.length} accountsCount={accounts.length} backupInputRef={restoreInputRef} />

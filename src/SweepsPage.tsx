@@ -65,6 +65,7 @@ const EVENT_LABELS: Record<string, string> = {
   started: 'Começou',
   error: 'Erro',
   finished: 'Terminou',
+  radar: 'Radar',
 }
 
 const RECURRENCE_LABELS: Record<SweepRecurrence, string> = {
@@ -494,7 +495,7 @@ export function SweepsPage({ profiles = [], favorites = [] }: { profiles?: strin
 
         <div className="sweeps-hint">
           <WebhookIcon size={14} />
-          <span>O <code>npm run dev</code> já sobe o receptor local em <code>127.0.0.1:8790</code>; ative os webhooks abaixo. No <code>npm start</code>, rode <code>npm run webhooks</code>. Os resumos ficam em <code>data/agent-inbox</code>.</span>
+          <span>O <code>npm run dev</code> já sobe o receptor local em <code>127.0.0.1:8790</code>; ative os webhooks abaixo. No <code>npm start</code>, rode <code>npm run webhooks</code>. Os resumos ficam em <code>data/agent-inbox</code>. O evento <strong>Radar</strong> também precisa estar marcado.</span>
         </div>
 
         <div className="webhook-grid">

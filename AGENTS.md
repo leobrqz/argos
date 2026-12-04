@@ -28,7 +28,7 @@ Argos é um painel local para acompanhar seguidores/seguindo de perfis do Instag
 npm run dev        # API (8787) + UI (5173) + receptor de webhooks (8790)
 npm run dev:api    # só a API
 npm run dev:web    # só o Vite
-npm test           # vitest (42 testes)
+npm test           # vitest (45 testes)
 npm run build      # tsc + vite build
 npm start          # API servindo dist/ em 8787
 npm run webhooks   # receptor local de webhooks em 127.0.0.1:8790
@@ -54,6 +54,7 @@ curl -s http://127.0.0.1:8787/api/connection
    - `result`: `{ profile: { username, userId, isPrivate, followersCount, followingCount }, followers: string[], following: string[], truncated, limitedByInstagram, scannedAt, durationMs }`.
    - O servidor repete a coleta quando o Instagram devolve menos perfis que o total do perfil; se continuar faltando, marca `truncated: true` (lista parcial) em vez de gerar diferenças falsas.
    - O agendador de varreduras usa o mesmo fluxo de job; ele espera o job terminar, salva o snapshot e calcula o resumo de mudanças.
+   - O `profile.userId` é salvo junto da verificação para detectar troca de nome de usuário.
    - Jobs vivem em memória por 30 min. Se a API reiniciar no meio, o job some (`404 job_not_found`) — trate como falha e tente de novo.
 3. **O scan não salva sozinho.** Persista com `POST /api/archive/snapshots`:
 
@@ -116,6 +117,14 @@ Erros de job: `no_session`, `browser_missing`, `session_expired`, `rate_limited`
 | GET | `/api/alerts` | `{ alerts }` com nível, motivo, contagens e notas |
 | PUT | `/api/alerts/:handle` | `{ level: "attention"\|"danger", reason }` |
 | DELETE | `/api/alerts/:handle` | remove o alerta |
+| GET | `/api/history/:handle` | série de crescimento/churn do perfil |
+| GET | `/api/search` | busca global (`?q=`) em perfis, notas, alertas e radar |
+| GET | `/api/radar` | `{ handles, events }` do radar de handles |
+| POST | `/api/radar` | `{ handle, note }` — adiciona e faz baseline |
+| PUT | `/api/radar/:handle` | `{ enabled, note }` |
+| DELETE | `/api/radar/:handle` | remove handle e histórico |
+| POST | `/api/radar/refresh` | recalcula presença e entrega webhook `radar` |
+| GET | `/api/identity-changes` | trocas de @ detectadas (`limit`, `since`) |
 | GET | `/api/dossier/:handle` | dossiê do perfil |
 | PUT | `/api/dossier/:handle/notes` | `{ note, tags: string[] }` |
 
@@ -129,8 +138,10 @@ Erros seguem `{ error: { code, message } }`. Handles são normalizados (minúscu
 - `flagged_profiles`: handles marcados com alerta, com `level` (`attention`|`danger`), `reason` e datas; entra no backup.
 - `sweeps`, `sweep_items`: roteiros agendados, repetição e horários por perfil.
 - `sweep_runs`, `sweep_run_items`: histórico de execuções, status por item, erros e resumos de mudanças.
-- `webhooks`: URLs e eventos (`started`, `error`, `finished`), com último status de entrega.
-- O feed de atividade e as comunidades do grafo são **derivados** das verificações e das arestas, com cache em memória; não têm tabela própria.
+- `webhooks`: URLs e eventos (`started`, `error`, `finished`, `radar`), com último status de entrega.
+- `radar_handles`, `radar_events`: handles observados, estado de presença e histórico de mudanças.
+- `account_identities`, `username_changes`: ID do Instagram → @ atual e trocas de nome detectadas.
+- O feed de atividade, as comunidades do grafo e a série de crescimento são **derivados** das verificações e das arestas, com cache em memória; não têm tabela própria.
 - `manual_profiles`: perfil adicionado sem dados (privado). Um scan bem-sucedido limpa o flag manual.
 - Contagens e diffs são sempre derivados das listas; não edite contadores à mão.
 
@@ -153,7 +164,7 @@ Erros seguem `{ error: { code, message } }`. Handles são normalizados (minúscu
 
 ## Interface
 
-Views: **Painel** (resumo e diff), **Perfis** (+ **Arquivados**), **Grafo**, **Histórico**, **Atividade**, **Comparar**, **Alertas**, **Varreduras**, **Listas**. Diálogos: **Conexão**, **Dados e backup**, **Ajuda**.
+Views: **Painel** (resumo, diff e gráficos), **Perfis** (+ **Arquivados**), **Grafo**, **Histórico**, **Atividade**, **Comparar**, **Alertas**, **Radar**, **Varreduras**, **Listas**. Diálogos: **Conexão**, **Dados e backup**, **Ajuda**. **Ctrl+K** abre a busca global.
 
 No Grafo:
 
@@ -163,7 +174,9 @@ No Grafo:
 - **Arrasto livre**: física só durante o arrasto; posições ficam salvas.
 - **Alerta**: o triângulo vermelho marca perfis para atenção/perigo. Ligue/desligue no card em **Perfis**, na lista de **Listas** ou no painel do **Grafo**; o sinal aparece no avatar e no nó do grafo. O alerta fica salvo no banco com nível e motivo (página **Alertas**) e entra no backup.
 - **Comunidades**: o toggle agrupa o grafo por densidade, colore os anéis e abre uma lista lateral para isolar um grupo. É só visualização; o modo fica em `argos.graph.communities.v1`.
-- **Varreduras**: roteiros com nome, repetição (uma vez/diária/semanal), itens com @ e horário. O campo de perfil aceita @ livre e sugere os perfis acompanhados (favoritos primeiro). O botão **Executar** roda na hora; a seção de execuções mostra diffs por perfil; **Webhooks dos agentes** entrega `started`/`error`/`finished` para OpenCode, Codex ou qualquer URL.
+- **Varreduras**: roteiros com nome, repetição (uma vez/diária/semanal), itens com @ e horário. O campo de perfil aceita @ livre e sugere os perfis acompanhados (favoritos primeiro). O botão **Executar** roda na hora; a seção de execuções mostra diffs por perfil; **Webhooks dos agentes** entrega `started`/`error`/`finished`/`radar` para OpenCode, Codex ou qualquer URL.
+- **Radar**: observa @s fora dos perfis monitorados, mostra a presença atual por conta e o histórico de aparecimento/desaparecimento/troca de relação; o evento `radar` pode ir para os webhooks.
+- **Busca global (Ctrl+K)**: navegação, ações e busca em perfis, notas, alertas e radar.
 - Clicar num nó abre o dossiê.
 
 Chaves de `localStorage` (preserve): `argos.activeHandle`, `argos.graph.freeMode`, `argos.graph.positions.v1`, `argos.graph.nodeScale.v1`, `argos.graph.closeness.v1`, `argos.graph.closenessScope.v1`, `argos.graph.communities.v1`, `argos.graph.globalFilters.v1`, `argos.graph.nodeFilters.v1`, `argos.activity.lastSeen`.

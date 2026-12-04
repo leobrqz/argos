@@ -7,6 +7,7 @@ import { nextOccurrence, normalizeSweepInput } from './sweep-core.mjs'
 import { ACTIVITY_TYPES, buildActivityFeed } from './activity-core.mjs'
 import { buildComparison } from './compare-core.mjs'
 import { detectCommunities } from './community-core.mjs'
+import { computeRadarPresence, diffRadarState } from './radar-core.mjs'
 
 export const DEFAULT_DB_FILE = path.join(process.cwd(), 'data', 'argos.db')
 export const BACKUP_FORMAT = 'argos-local-backup'
@@ -25,6 +26,10 @@ function normalizeList(value) {
     if (handle) handles.add(handle)
   }
   return [...handles].sort((a, b) => a.localeCompare(b))
+}
+
+function toSet(value) {
+  return new Set(Array.isArray(value) ? value : [])
 }
 
 function makeSnapshotKey(handle, capturedAt, followers, following) {
@@ -177,6 +182,37 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS radar_handles (
+      handle TEXT PRIMARY KEY,
+      note TEXT NOT NULL DEFAULT '',
+      enabled INTEGER NOT NULL DEFAULT 1,
+      state TEXT NOT NULL DEFAULT '[]',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS radar_events (
+      id TEXT PRIMARY KEY,
+      handle TEXT NOT NULL,
+      account TEXT NOT NULL,
+      type TEXT NOT NULL,
+      from_relation TEXT,
+      to_relation TEXT,
+      at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_radar_events_at ON radar_events (at DESC);
+    CREATE TABLE IF NOT EXISTS account_identities (
+      user_id TEXT PRIMARY KEY,
+      handle TEXT NOT NULL UNIQUE,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS username_changes (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      from_handle TEXT NOT NULL,
+      to_handle TEXT NOT NULL,
+      detected_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_username_changes_at ON username_changes (detected_at DESC);
   `)
 
   const flaggedColumns = db.prepare('PRAGMA table_info(flagged_profiles)').all().map((column) => column.name)
@@ -280,6 +316,31 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
   const selectLatestCompleteSnapshot = db.prepare('SELECT * FROM snapshots WHERE account_handle = ? AND truncated = 0 AND limited_by_instagram = 0 ORDER BY captured_at DESC LIMIT 1')
   const selectMeta = db.prepare('SELECT value FROM meta WHERE key = ?')
   const upsertMeta = db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+  const selectRadarHandles = db.prepare('SELECT * FROM radar_handles ORDER BY created_at ASC')
+  const selectRadarHandle = db.prepare('SELECT * FROM radar_handles WHERE handle = ?')
+  const insertRadarHandle = db.prepare(`
+    INSERT INTO radar_handles (handle, note, enabled, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(handle) DO UPDATE SET note = excluded.note, updated_at = excluded.updated_at
+  `)
+  const updateRadarHandleRow = db.prepare('UPDATE radar_handles SET note = ?, enabled = ?, updated_at = ? WHERE handle = ?')
+  const updateRadarState = db.prepare('UPDATE radar_handles SET state = ?, updated_at = ? WHERE handle = ?')
+  const deleteRadarHandleRow = db.prepare('DELETE FROM radar_handles WHERE handle = ?')
+  const insertRadarEvent = db.prepare(`
+    INSERT INTO radar_events (id, handle, account, type, from_relation, to_relation, at) VALUES (?, ?, ?, ?, ?, ?, ?)
+  `)
+  const selectRadarEvents = db.prepare('SELECT * FROM radar_events ORDER BY at DESC LIMIT ?')
+  const selectLastRadarEvent = db.prepare('SELECT MAX(at) AS at FROM radar_events WHERE handle = ?')
+  const selectIdentityByUser = db.prepare('SELECT * FROM account_identities WHERE user_id = ?')
+  const selectIdentityByHandle = db.prepare('SELECT * FROM account_identities WHERE handle = ?')
+  const insertIdentity = db.prepare('INSERT INTO account_identities (user_id, handle, updated_at) VALUES (?, ?, ?)')
+  const updateIdentityHandle = db.prepare('UPDATE account_identities SET handle = ?, updated_at = ? WHERE user_id = ?')
+  const touchIdentity = db.prepare('UPDATE account_identities SET updated_at = ? WHERE user_id = ?')
+  const deleteIdentityByHandle = db.prepare('DELETE FROM account_identities WHERE handle = ?')
+  const insertUsernameChange = db.prepare(`
+    INSERT INTO username_changes (id, user_id, from_handle, to_handle, detected_at) VALUES (?, ?, ?, ?, ?)
+  `)
+  const selectUsernameChanges = db.prepare('SELECT * FROM username_changes ORDER BY detected_at DESC LIMIT ?')
+  const selectUsernameChangesByUser = db.prepare('SELECT * FROM username_changes WHERE user_id = ? ORDER BY detected_at ASC')
   const edgeCache = new Map()
   let graphCache = null
   let historyCache = null
@@ -393,6 +454,196 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
 
   function removeAlert(handleInput) {
     return unflagProfile(handleInput)
+  }
+
+  function radarAccounts() {
+    const archived = new Set(loadArchived())
+    const rows = db.prepare('SELECT * FROM snapshots WHERE truncated = 0 AND limited_by_instagram = 0 ORDER BY captured_at DESC').all()
+    const seen = new Set()
+    const accounts = []
+    for (const row of rows) {
+      if (archived.has(row.account_handle) || seen.has(row.account_handle)) continue
+      seen.add(row.account_handle)
+      accounts.push({ handle: row.account_handle, lists: snapshotListsCached(row.snapshot_key) })
+    }
+    return accounts
+  }
+
+  function radarPresence(handles) {
+    return computeRadarPresence(handles, radarAccounts())
+  }
+
+  function rowToRadarHandle(row, presence) {
+    return {
+      handle: row.handle,
+      note: row.note ?? '',
+      enabled: Boolean(row.enabled),
+      current: presence?.get(row.handle) ?? [],
+      state: parseJson(row.state, []),
+      createdAt: Number(row.created_at),
+      updatedAt: Number(row.updated_at),
+      lastChangeAt: selectLastRadarEvent.get(row.handle)?.at ? Number(selectLastRadarEvent.get(row.handle).at) : null,
+    }
+  }
+
+  function loadRadar() {
+    const rows = selectRadarHandles.all()
+    const presence = radarPresence(rows.map((row) => row.handle))
+    return rows.map((row) => rowToRadarHandle(row, presence))
+  }
+
+  function addRadarHandle(handleInput, note = '') {
+    const handle = normalizeHandle(handleInput)
+    if (!handle) throw new Error('Digite um @ válido para o radar.')
+    const now = Date.now()
+    const text = typeof note === 'string' ? note.trim().slice(0, 500) : ''
+    insertRadarHandle.run(handle, text, 1, '[]', now, now)
+    const presence = radarPresence([handle]).get(handle) ?? []
+    updateRadarState.run(JSON.stringify(presence), now, handle)
+    return loadRadar().find((item) => item.handle === handle) ?? null
+  }
+
+  function updateRadarHandle(handleInput, input = {}) {
+    const handle = normalizeHandle(handleInput)
+    if (!handle) throw new Error('Digite um @ válido para o radar.')
+    const row = selectRadarHandle.get(handle)
+    if (!row) throw new Error('Handle não está no radar.')
+    const enabled = input.enabled === false ? 0 : 1
+    const note = typeof input.note === 'string' ? input.note.trim().slice(0, 500) : row.note ?? ''
+    const now = Date.now()
+    if (enabled && !row.enabled) {
+      const presence = radarPresence([handle]).get(handle) ?? []
+      updateRadarState.run(JSON.stringify(presence), now, handle)
+    }
+    updateRadarHandleRow.run(note, enabled, now, handle)
+    return loadRadar().find((item) => item.handle === handle) ?? null
+  }
+
+  function deleteRadarHandle(handleInput) {
+    const handle = normalizeHandle(handleInput)
+    if (!handle) return false
+    db.prepare('DELETE FROM radar_events WHERE handle = ?').run(handle)
+    const result = deleteRadarHandleRow.run(handle)
+    return Number(result.changes) > 0
+  }
+
+  function refreshRadar() {
+    const rows = selectRadarHandles.all().filter((row) => Boolean(row.enabled))
+    if (rows.length === 0) return { changes: [], at: Date.now() }
+    const presence = radarPresence(rows.map((row) => row.handle))
+    const at = Date.now()
+    const changes = []
+    for (const row of rows) {
+      const current = presence.get(row.handle) ?? []
+      const previous = parseJson(row.state, [])
+      if (JSON.stringify(previous) === JSON.stringify(current)) continue
+      const diff = diffRadarState(previous, current)
+      for (const change of diff) {
+        insertRadarEvent.run(crypto.randomUUID(), row.handle, change.account, change.type, change.from, change.to, at)
+        changes.push({ handle: row.handle, ...change })
+      }
+      updateRadarState.run(JSON.stringify(current), at, row.handle)
+    }
+    return { changes, at }
+  }
+
+  function loadRadarEvents(limit = 60) {
+    return selectRadarEvents.all(Math.max(1, Math.min(300, Number(limit) || 60))).map((row) => ({
+      id: row.id,
+      handle: row.handle,
+      account: row.account,
+      type: row.type,
+      from: row.from_relation,
+      to: row.to_relation,
+      at: Number(row.at),
+    }))
+  }
+
+  function recordIdentity(handleInput, userIdInput) {
+    const handle = normalizeHandle(handleInput)
+    const userId = typeof userIdInput === 'string' || typeof userIdInput === 'number' ? String(userIdInput).trim() : ''
+    if (!handle || !userId) return null
+    const now = Date.now()
+    const existing = selectIdentityByUser.get(userId)
+    if (!existing) {
+      const byHandle = selectIdentityByHandle.get(handle)
+      if (byHandle && byHandle.user_id !== userId) deleteIdentityByHandle.run(handle)
+      insertIdentity.run(userId, handle, now)
+      return null
+    }
+    if (existing.handle === handle) {
+      touchIdentity.run(now, userId)
+      return null
+    }
+    const byHandle = selectIdentityByHandle.get(handle)
+    if (byHandle && byHandle.user_id !== userId) deleteIdentityByHandle.run(handle)
+    insertUsernameChange.run(crypto.randomUUID(), userId, existing.handle, handle, now)
+    updateIdentityHandle.run(handle, now, userId)
+    return { userId, from: existing.handle, to: handle, detectedAt: now }
+  }
+
+  function getIdentity(handleInput) {
+    const handle = normalizeHandle(handleInput)
+    if (!handle) return null
+    const row = selectIdentityByHandle.get(handle)
+    if (!row) return null
+    const changes = selectUsernameChangesByUser.all(row.user_id).map((change) => ({
+      from: change.from_handle,
+      to: change.to_handle,
+      at: Number(change.detected_at),
+    }))
+    const formerHandles = [...new Set(changes.map((change) => change.from).filter((item) => item !== row.handle))]
+    return { userId: row.user_id, handle: row.handle, formerHandles, changes }
+  }
+
+  function loadIdentityChanges(limit = 50, since = 0) {
+    return selectUsernameChanges.all(Math.max(1, Math.min(300, Number(limit) || 50)))
+      .filter((row) => !since || Number(row.detected_at) >= since)
+      .map((row) => ({
+        id: row.id,
+        userId: row.user_id,
+        from: row.from_handle,
+        to: row.to_handle,
+        detectedAt: Number(row.detected_at),
+      }))
+  }
+
+  function search(query, limit = 20) {
+    const value = String(query ?? '').trim().toLowerCase().replace(/^@+/, '')
+    if (!value) return { profiles: [], notes: [], alerts: [], radar: [] }
+    const max = Math.max(1, Math.min(50, Number(limit) || 20))
+    const favorites = new Set(loadFavorites())
+    const alerts = new Map(selectFlagged.all().map((row) => [row.handle, row]))
+    const accounts = db.prepare('SELECT handle FROM accounts ORDER BY handle ASC').all()
+    const profiles = accounts
+      .filter((row) => row.handle.includes(value))
+      .sort((a, b) => Number(b.handle.startsWith(value)) - Number(a.handle.startsWith(value)) || a.handle.localeCompare(b.handle))
+      .slice(0, max)
+      .map((row) => {
+        const snapshot = selectLatestSnapshot.get(row.handle)
+        const alert = alerts.get(row.handle)
+        return {
+          handle: row.handle,
+          favorite: favorites.has(row.handle),
+          alertLevel: alert ? (alert.level === 'danger' ? 'danger' : 'attention') : null,
+          followersCount: snapshot ? Number(snapshot.followers_count) : null,
+          followingCount: snapshot ? Number(snapshot.following_count) : null,
+          capturedAt: snapshot ? Number(snapshot.captured_at) : null,
+        }
+      })
+    const notes = db.prepare('SELECT handle, note, tags FROM notes ORDER BY updated_at DESC').all()
+      .filter((row) => row.handle.includes(value) || String(row.note ?? '').toLowerCase().includes(value) || String(row.tags ?? '').toLowerCase().includes(value))
+      .slice(0, max)
+      .map((row) => ({ handle: row.handle, note: row.note, tags: parseJson(row.tags, []) }))
+    const alertResults = [...alerts.values()]
+      .filter((row) => row.handle.includes(value) || String(row.reason ?? '').toLowerCase().includes(value))
+      .slice(0, max)
+      .map((row) => ({ handle: row.handle, level: row.level === 'danger' ? 'danger' : 'attention', reason: row.reason ?? '' }))
+    const radar = selectRadarHandles.all()
+      .filter((row) => row.handle.includes(value) || String(row.note ?? '').toLowerCase().includes(value))
+      .slice(0, max)
+      .map((row) => ({ handle: row.handle, note: row.note ?? '', enabled: Boolean(row.enabled) }))
+    return { profiles, notes, alerts: alertResults, radar }
   }
 
   function loadArchived() {
@@ -696,7 +947,7 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     const url = typeof input.url === 'string' ? input.url.trim() : ''
     if (!/^https?:\/\//i.test(url)) throw new Error('Informe uma URL http(s) válida.')
     const events = Array.isArray(input.events)
-      ? [...new Set(input.events.filter((event) => ['started', 'error', 'finished'].includes(event)))]
+      ? [...new Set(input.events.filter((event) => ['started', 'error', 'finished', 'radar'].includes(event)))]
       : ['started', 'error', 'finished']
     if (events.length === 0) throw new Error('Escolha pelo menos um evento.')
     const webhookId = typeof id === 'string' && id ? id : crypto.randomUUID()
@@ -722,8 +973,8 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     if (selectMeta.get('webhooks_seeded')) return
     if (selectWebhooks.all().length === 0) {
       const now = Date.now()
-      insertWebhook.run(crypto.randomUUID(), 'OpenCode', 'http://127.0.0.1:8790/opencode', 0, JSON.stringify(['started', 'error', 'finished']), now)
-      insertWebhook.run(crypto.randomUUID(), 'Codex', 'http://127.0.0.1:8790/codex', 0, JSON.stringify(['started', 'error', 'finished']), now + 1)
+      insertWebhook.run(crypto.randomUUID(), 'OpenCode', 'http://127.0.0.1:8790/opencode', 0, JSON.stringify(['started', 'error', 'finished', 'radar']), now)
+      insertWebhook.run(crypto.randomUUID(), 'Codex', 'http://127.0.0.1:8790/codex', 0, JSON.stringify(['started', 'error', 'finished', 'radar']), now + 1)
     }
     upsertMeta.run('webhooks_seeded', String(Date.now()))
   }
@@ -1167,6 +1418,45 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     return buildComparison({ handles, profiles })
   }
 
+  function getProfileHistory(handleInput) {
+    const handle = normalizeHandle(handleInput)
+    if (!handle) return null
+    if (loadArchived().includes(handle)) return null
+    const rows = db.prepare('SELECT * FROM snapshots WHERE account_handle = ? ORDER BY captured_at ASC').all(handle)
+    let previous = null
+    const series = []
+    for (const row of rows) {
+      const lists = snapshotListsCached(row.snapshot_key)
+      const followers = toSet(lists.followers)
+      const following = toSet(lists.following)
+      const mutuals = new Set([...followers].filter((item) => following.has(item)))
+      const partial = Boolean(row.truncated || row.limited_by_instagram)
+      let churn = { newFollowers: 0, lostFollowers: 0, newFollowing: 0, stoppedFollowing: 0, newMutuals: 0, lostMutuals: 0 }
+      if (!partial && previous) {
+        const previousMutuals = new Set([...previous.followers].filter((item) => previous.following.has(item)))
+        const diff = (left, right) => [...left].filter((item) => !right.has(item)).length
+        churn = {
+          newFollowers: diff(followers, previous.followers),
+          lostFollowers: diff(previous.followers, followers),
+          newFollowing: diff(following, previous.following),
+          stoppedFollowing: diff(previous.following, following),
+          newMutuals: diff(mutuals, previousMutuals),
+          lostMutuals: diff(previousMutuals, mutuals),
+        }
+      }
+      series.push({
+        capturedAt: Number(row.captured_at),
+        followers: followers.size,
+        following: following.size,
+        mutuals: mutuals.size,
+        partial,
+        ...churn,
+      })
+      if (!partial) previous = { followers, following }
+    }
+    return { handle, series, identity: getIdentity(handle) }
+  }
+
   function loadNotesFor(handle) {
     const row = selectNotes.get(handle)
     if (!row) return { note: '', tags: [], updatedAt: null }
@@ -1348,6 +1638,7 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
           ? { level: row.level === 'danger' ? 'danger' : 'attention', reason: row.reason ?? '', updatedAt: Number(row.updated_at ?? row.created_at) }
           : null
       })(),
+      identity: getIdentity(handle),
       hasData: Boolean(node?.hasData ?? latest.has(handle)),
       followersCount: node?.followersCount ?? null,
       followingCount: node?.followingCount ?? null,
@@ -1410,6 +1701,7 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     }
 
     invalidateCaches()
+    recordIdentity(handle, data.userId)
     return snapshot
   }
 
@@ -1448,6 +1740,10 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
         enabled: webhook.enabled,
         events: webhook.events,
       })),
+      radar: loadRadar().map((item) => ({ handle: item.handle, note: item.note, enabled: item.enabled })),
+      identities: db.prepare('SELECT user_id, handle, updated_at FROM account_identities ORDER BY updated_at ASC').all()
+        .map((row) => ({ userId: row.user_id, handle: row.handle, updatedAt: Number(row.updated_at) })),
+      usernameChanges: loadIdentityChanges(500),
     }
   }
 
@@ -1604,6 +1900,35 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
           } catch { /* entradas inválidas do backup são ignoradas */ }
         }
       }
+      if (Array.isArray(backup.radar)) {
+        for (const entry of backup.radar) {
+          try {
+            const handle = normalizeHandle(entry?.handle)
+            if (!handle) continue
+            addRadarHandle(handle, entry.note ?? '')
+            if (entry.enabled === false) updateRadarHandle(handle, { enabled: false, note: entry.note ?? '' })
+          } catch { /* entradas inválidas do backup são ignoradas */ }
+        }
+      }
+      if (Array.isArray(backup.identities)) {
+        const insertIdentity = db.prepare('INSERT OR IGNORE INTO account_identities (user_id, handle, updated_at) VALUES (?, ?, ?)')
+        for (const entry of backup.identities) {
+          const userId = entry?.userId ? String(entry.userId) : ''
+          const handle = normalizeHandle(entry?.handle)
+          if (!userId || !handle) continue
+          insertIdentity.run(userId, handle, Number(entry.updatedAt) || Date.now())
+        }
+      }
+      if (Array.isArray(backup.usernameChanges)) {
+        const insertChange = db.prepare('INSERT OR IGNORE INTO username_changes (id, user_id, from_handle, to_handle, detected_at) VALUES (?, ?, ?, ?, ?)')
+        for (const entry of backup.usernameChanges) {
+          const userId = entry?.userId ? String(entry.userId) : ''
+          const from = normalizeHandle(entry?.from)
+          const to = normalizeHandle(entry?.to)
+          if (!userId || !from || !to) continue
+          insertChange.run(entry.id ?? crypto.randomUUID(), userId, from, to, Number(entry.detectedAt) || Date.now())
+        }
+      }
       db.exec('COMMIT')
     } catch (error) {
       db.exec('ROLLBACK')
@@ -1679,6 +2004,17 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     compareProfiles,
     getDossier,
     saveNotes,
+    getProfileHistory,
+    loadRadar,
+    addRadarHandle,
+    updateRadarHandle,
+    deleteRadarHandle,
+    refreshRadar,
+    loadRadarEvents,
+    recordIdentity,
+    getIdentity,
+    loadIdentityChanges,
+    search,
     saveSnapshot,
     createBackup,
     restoreBackup,

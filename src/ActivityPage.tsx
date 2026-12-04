@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { ApiError } from './api'
 import { loadActivity, type ActivityEvent, type ActivityFeed, type ActivityType } from './activity'
+import { loadIdentityChanges, type IdentityChange } from './identity'
 
 const LAST_SEEN_KEY = 'argos.activity.lastSeen'
 
@@ -80,6 +81,7 @@ function eventDescription(event: ActivityEvent) {
 
 export function ActivityPage({ accounts, onOpenProfile }: { accounts: string[]; onOpenProfile?: (handle: string) => void }) {
   const [feed, setFeed] = useState<ActivityFeed | null>(null)
+  const [identityChanges, setIdentityChanges] = useState<IdentityChange[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [account, setAccount] = useState('')
@@ -95,8 +97,12 @@ export function ActivityPage({ accounts, onOpenProfile }: { accounts: string[]; 
     setLoading(true)
     try {
       const since = period > 0 ? Date.now() - period * 24 * 60 * 60 * 1000 : 0
-      const next = await loadActivity({ limit: 500, account, type, since })
+      const [next, changes] = await Promise.all([
+        loadActivity({ limit: 500, account, type, since }),
+        loadIdentityChanges({ limit: 50, since }),
+      ])
       setFeed(next)
+      setIdentityChanges(changes)
       setError('')
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : 'Não consegui carregar a atividade.')
@@ -118,6 +124,11 @@ export function ActivityPage({ accounts, onOpenProfile }: { accounts: string[]; 
     if (!normalized) return feed.events
     return feed.events.filter((event) => event.handle.includes(normalized) || event.account.includes(normalized))
   }, [feed, query])
+
+  const visibleIdentityChanges = useMemo(
+    () => identityChanges.filter((change) => !account || change.from === account || change.to === account),
+    [account, identityChanges],
+  )
 
   const grouped = useMemo(() => {
     const groups = new Map<string, ActivityEvent[]>()
@@ -221,41 +232,62 @@ export function ActivityPage({ accounts, onOpenProfile }: { accounts: string[]; 
 
       {loading ? (
         <div className="activity-loading"><Loader2 size={18} className="sweep-spin" /><span>Montando a atividade…</span></div>
-      ) : grouped.length === 0 ? (
-        <div className="activity-empty">
-          <span className="activity-empty__icon"><Rss size={22} /></span>
-          <strong>Nenhuma mudança nesse recorte</strong>
-          <p>Troque o período, o perfil ou espere a próxima verificação.</p>
-        </div>
       ) : (
-        <div className="activity-feed">
-          {grouped.map(([key, dayEvents]) => (
-            <section className="activity-day" key={key}>
-              <header><h3>{formatDay(dayEvents[0].at)}</h3><span>{dayEvents.length} {dayEvents.length === 1 ? 'mudança' : 'mudanças'}</span></header>
-              <div className="activity-list">
-                {dayEvents.map((event) => {
-                  const Icon = TYPE_ICONS[event.type]
-                  const tone = toneFor(event.type)
-                  return (
-                    <article className={`activity-row is-${tone} ${event.at > lastSeen ? 'is-new' : ''}`} key={event.id}>
-                      <span className={`activity-row__icon is-${tone}`}><Icon size={14} /></span>
-                      <div className="activity-row__main">
-                        <p>{eventDescription(event)}</p>
-                        <small>{TYPE_LABELS[event.type]} · {formatTime(event.at)}{event.at > lastSeen ? ' · novo' : ''}</small>
-                      </div>
-                      <div className="activity-row__actions">
-                        {onOpenProfile && accounts.includes(event.account) && (
-                          <button type="button" className="text-button" onClick={() => onOpenProfile(event.account)}>Abrir painel</button>
-                        )}
-                        <a href={`https://www.instagram.com/${encodeURIComponent(event.handle)}/`} target="_blank" rel="noreferrer" aria-label={`Abrir @${event.handle} no Instagram`}><ChevronRight size={15} /></a>
-                      </div>
-                    </article>
-                  )
-                })}
+        <>
+          {visibleIdentityChanges.length > 0 && (
+            <section className="identity-changes">
+              <header><div><h3>Trocas de @</h3><span>Perfis que mudaram de nome de usuário, detectados pelo ID do Instagram.</span></div><span className="identity-changes__count">{visibleIdentityChanges.length}</span></header>
+              <div className="identity-change-list">
+                {visibleIdentityChanges.map((change) => (
+                  <div className="identity-change" key={change.id}>
+                    <span className="identity-change__handle">@{change.from}</span>
+                    <span className="identity-change__arrow">→</span>
+                    <strong>@{change.to}</strong>
+                    <time>{formatDay(change.detectedAt)} · {formatTime(change.detectedAt)}</time>
+                    {onOpenProfile && accounts.includes(change.to) && <button type="button" className="text-button" onClick={() => onOpenProfile(change.to)}>Abrir painel</button>}
+                    <a href={`https://www.instagram.com/${encodeURIComponent(change.to)}/`} target="_blank" rel="noreferrer" aria-label={`Abrir @${change.to} no Instagram`}><ChevronRight size={15} /></a>
+                  </div>
+                ))}
               </div>
             </section>
-          ))}
-        </div>
+          )}
+          {grouped.length === 0 ? (
+            <div className="activity-empty">
+              <span className="activity-empty__icon"><Rss size={22} /></span>
+              <strong>Nenhuma mudança nesse recorte</strong>
+              <p>Troque o período, o perfil ou espere a próxima verificação.</p>
+            </div>
+          ) : (
+            <div className="activity-feed">
+              {grouped.map(([key, dayEvents]) => (
+                <section className="activity-day" key={key}>
+                  <header><h3>{formatDay(dayEvents[0].at)}</h3><span>{dayEvents.length} {dayEvents.length === 1 ? 'mudança' : 'mudanças'}</span></header>
+                  <div className="activity-list">
+                    {dayEvents.map((event) => {
+                      const Icon = TYPE_ICONS[event.type]
+                      const tone = toneFor(event.type)
+                      return (
+                        <article className={`activity-row is-${tone} ${event.at > lastSeen ? 'is-new' : ''}`} key={event.id}>
+                          <span className={`activity-row__icon is-${tone}`}><Icon size={14} /></span>
+                          <div className="activity-row__main">
+                            <p>{eventDescription(event)}</p>
+                            <small>{TYPE_LABELS[event.type]} · {formatTime(event.at)}{event.at > lastSeen ? ' · novo' : ''}</small>
+                          </div>
+                          <div className="activity-row__actions">
+                            {onOpenProfile && accounts.includes(event.account) && (
+                              <button type="button" className="text-button" onClick={() => onOpenProfile(event.account)}>Abrir painel</button>
+                            )}
+                            <a href={`https://www.instagram.com/${encodeURIComponent(event.handle)}/`} target="_blank" rel="noreferrer" aria-label={`Abrir @${event.handle} no Instagram`}><ChevronRight size={15} /></a>
+                          </div>
+                        </article>
+                      )
+                    })}
+                  </div>
+                </section>
+              ))}
+            </div>
+          )}
+        </>
       )}
 
       {feed && events.length > 0 && <p className="activity-footnote">Mostrando {events.length} de {feed.total} mudanças · feed calculado a partir das verificações completas.</p>}

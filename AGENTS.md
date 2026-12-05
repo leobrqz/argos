@@ -28,7 +28,7 @@ Argos é um painel local para acompanhar seguidores/seguindo de perfis do Instag
 npm run dev        # API (8787) + UI (5173) + receptor de webhooks (8790)
 npm run dev:api    # só a API
 npm run dev:web    # só o Vite
-npm test           # vitest (45 testes)
+npm test           # vitest (56 testes)
 npm run build      # tsc + vite build
 npm start          # API servindo dist/ em 8787
 npm run webhooks   # receptor local de webhooks em 127.0.0.1:8790
@@ -125,6 +125,18 @@ Erros de job: `no_session`, `browser_missing`, `session_expired`, `rate_limited`
 | DELETE | `/api/radar/:handle` | remove handle e histórico |
 | POST | `/api/radar/refresh` | recalcula presença e entrega webhook `radar` |
 | GET | `/api/identity-changes` | trocas de @ detectadas (`limit`, `since`) |
+| GET | `/api/insights` | anomalias e padrões (`?days=30`) |
+| GET | `/api/coverage` | sugestões de próximos perfis a monitorar |
+| GET | `/api/rules` | `{ rules, runs }` |
+| POST | `/api/rules` | cria regra (`name`, `trigger`, `scope`, `action`, `actionConfig`) |
+| POST | `/api/rules/preview` | simula uma regra contra os eventos recentes, sem executar |
+| PUT/DELETE | `/api/rules/:id` | atualiza/remove regra |
+| PUT | `/api/rules/:id/enabled` | pausa/ativa |
+| GET | `/api/cases` | lista de casos |
+| POST | `/api/cases` | cria caso |
+| GET/PUT/DELETE | `/api/cases/:id` | detalhe/atualização/exclusão |
+| POST | `/api/cases/:id/items` | adiciona perfil, radar, alerta ou nota |
+| DELETE | `/api/cases/:id/items/:itemId` | remove item |
 | GET | `/api/dossier/:handle` | dossiê do perfil |
 | PUT | `/api/dossier/:handle/notes` | `{ note, tags: string[] }` |
 
@@ -141,7 +153,9 @@ Erros seguem `{ error: { code, message } }`. Handles são normalizados (minúscu
 - `webhooks`: URLs e eventos (`started`, `error`, `finished`, `radar`), com último status de entrega.
 - `radar_handles`, `radar_events`: handles observados, estado de presença e histórico de mudanças.
 - `account_identities`, `username_changes`: ID do Instagram → @ atual e trocas de nome detectadas.
-- O feed de atividade, as comunidades do grafo e a série de crescimento são **derivados** das verificações e das arestas, com cache em memória; não têm tabela própria.
+- `rules`, `rule_runs`: gatilhos/escopos/ações e log idempotente de disparos.
+- `cases`, `case_items`: casos de investigação, perfis/radar/alertas/notas anexados.
+- O feed de atividade, as comunidades do grafo, a série de crescimento, os insights e a cobertura são **derivados** das verificações/grafo, com cache em memória; não têm tabela própria.
 - `manual_profiles`: perfil adicionado sem dados (privado). Um scan bem-sucedido limpa o flag manual.
 - Contagens e diffs são sempre derivados das listas; não edite contadores à mão.
 
@@ -164,7 +178,7 @@ Erros seguem `{ error: { code, message } }`. Handles são normalizados (minúscu
 
 ## Interface
 
-Views: **Painel** (resumo, diff e gráficos), **Perfis** (+ **Arquivados**), **Grafo**, **Histórico**, **Atividade**, **Comparar**, **Alertas**, **Radar**, **Varreduras**, **Listas**. Diálogos: **Conexão**, **Dados e backup**, **Ajuda**. **Ctrl+K** abre a busca global.
+Views: **Painel** (resumo, diff e gráficos), **Perfis** (+ **Arquivados**), **Grafo**, **Histórico**, **Atividade** (feed + insights), **Comparar**, **Alertas**, **Radar**, **Regras**, **Casos**, **Varreduras**, **Listas**. Diálogos: **Conexão**, **Dados e backup**, **Ajuda**. **Ctrl+K** abre a busca global.
 
 No Grafo:
 
@@ -177,6 +191,10 @@ No Grafo:
 - **Varreduras**: roteiros com nome, repetição (uma vez/diária/semanal), itens com @ e horário. O campo de perfil aceita @ livre e sugere os perfis acompanhados (favoritos primeiro). O botão **Executar** roda na hora; a seção de execuções mostra diffs por perfil; **Webhooks dos agentes** entrega `started`/`error`/`finished`/`radar` para OpenCode, Codex ou qualquer URL.
 - **Radar**: observa @s fora dos perfis monitorados, mostra a presença atual por conta e o histórico de aparecimento/desaparecimento/troca de relação; o evento `radar` pode ir para os webhooks.
 - **Busca global (Ctrl+K)**: navegação, ações e busca em perfis, notas, alertas e radar.
+- **Regras**: gatilho → ação (alerta, webhook, nota, radar), com escopo por contas/handles, limite e “só sinalizados”; cada evento dispara no máximo uma vez por regra. O editor tem **Testar com eventos recentes**, que simula sem executar.
+- **Casos**: agrupam perfis, radar, alertas e notas com linha do tempo e relatório markdown.
+- **Insights**: aba da Atividade com anomalias (quedas/ganhos, entradas coordenadas, ondas de unfollow, novas pontes, movimento de sinalizados).
+- **Cobertura**: sugestões na página Perfis de próximos perfis a verificar, com nota e motivo.
 - Clicar num nó abre o dossiê.
 
 Chaves de `localStorage` (preserve): `argos.activeHandle`, `argos.graph.freeMode`, `argos.graph.positions.v1`, `argos.graph.nodeScale.v1`, `argos.graph.closeness.v1`, `argos.graph.closenessScope.v1`, `argos.graph.communities.v1`, `argos.graph.globalFilters.v1`, `argos.graph.nodeFilters.v1`, `argos.activity.lastSeen`.

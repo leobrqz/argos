@@ -350,8 +350,29 @@ describe('local archive store', () => {
     expect(store.loadWebhooks()).toHaveLength(1)
   })
 
-  it('tracks radar changes, username changes, history and search', () => {
-    store.saveSnapshot('ana', {
+  it('organiza casos com itens e linha do tempo', () => {
+    store.saveSnapshot('ana', { followers: ['a'], following: [], sourceFiles: ['varredura ao vivo'] })
+    store.saveSnapshot('ana', { followers: ['a', 'b'], following: [], sourceFiles: ['varredura ao vivo'] })
+    const created = store.saveCase(null, { name: 'Caso Vitória', description: 'teste', status: 'open', color: '#2f6a4a' })
+    expect(created).toMatchObject({ name: 'Caso Vitória', status: 'open', itemCount: 0 })
+    store.addCaseItem(created.id, { kind: 'profile', handle: 'ana', title: 'Perfil principal' })
+    store.addCaseItem(created.id, { kind: 'note', title: 'Print', body: 'Evidência de teste' })
+    const detail = store.loadCase(created.id)
+    expect(detail.items).toHaveLength(2)
+    expect(detail.items[0]).toMatchObject({ kind: 'profile', handle: 'ana', followersCount: 2 })
+    expect(detail.timeline.some((event) => event.kind === 'note')).toBe(true)
+    expect(detail.timeline.some((event) => event.kind === 'activity' && event.handle === 'b')).toBe(true)
+    expect(store.loadCases()[0]).toMatchObject({ itemCount: 2 })
+    const backup = store.createBackup()
+    expect(backup.cases[0]).toMatchObject({ name: 'Caso Vitória' })
+    expect(backup.cases[0].items).toHaveLength(2)
+    expect(store.removeCaseItem(created.id, detail.items[0].id)).toBe(true)
+    expect(store.loadCase(created.id).items).toHaveLength(1)
+    expect(store.deleteCase(created.id)).toBe(true)
+    expect(store.loadCases()).toHaveLength(0)
+  })
+
+  it('tracks radar changes, username changes, history and search', () => {    store.saveSnapshot('ana', {
       followers: ['alvo'],
       following: [],
       sourceFiles: ['varredura ao vivo'],
@@ -375,6 +396,14 @@ describe('local archive store', () => {
     const history = store.getProfileHistory('ana')
     expect(history.series).toHaveLength(2)
     expect(history.series[1]).toMatchObject({ lostFollowers: 1, newFollowing: 1, followers: 0, following: 1 })
+    const preview = store.previewRule({
+      name: 'Prévia de queda',
+      trigger: 'follower-drop',
+      action: 'alert',
+      scope: { accounts: [], handles: [], threshold: 1, relation: '', alertedOnly: false },
+      actionConfig: { level: 'attention', reason: 'Queda' },
+    })
+    expect(preview.total).toBeGreaterThan(0)
 
     store.saveSnapshot('ana_nova', {
       followers: [],

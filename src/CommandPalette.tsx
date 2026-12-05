@@ -3,6 +3,7 @@ import type { KeyboardEvent, ReactNode } from 'react'
 import {
   Activity,
   Archive,
+  Briefcase,
   CalendarClock,
   CircleHelp,
   CornerDownLeft,
@@ -20,6 +21,7 @@ import {
   TriangleAlert,
   UserRound,
   Users,
+  WandSparkles,
 } from 'lucide-react'
 import { searchEverything, type SearchResult } from './search'
 
@@ -41,6 +43,8 @@ const PAGE_COMMANDS: Array<{ id: string; view: string; label: string; descriptio
   { id: 'page-compare', view: 'compare', label: 'Comparar', description: 'Audiências lado a lado', icon: <GitCompareArrows size={15} /> },
   { id: 'page-alerts', view: 'alerts', label: 'Alertas', description: 'Central de atenção e perigo', icon: <TriangleAlert size={15} /> },
   { id: 'page-radar', view: 'radar', label: 'Radar', description: 'Handles sob observação', icon: <Radar size={15} /> },
+  { id: 'page-rules', view: 'rules', label: 'Regras', description: 'Automações de alerta e webhook', icon: <WandSparkles size={15} /> },
+  { id: 'page-cases', view: 'cases', label: 'Casos', description: 'Investigações organizadas', icon: <Briefcase size={15} /> },
   { id: 'page-sweeps', view: 'sweeps', label: 'Varreduras', description: 'Agendamentos e webhooks', icon: <CalendarClock size={15} /> },
   { id: 'page-network', view: 'network', label: 'Listas', description: 'Seguidores e seguindo salvos', icon: <Users size={15} /> },
   { id: 'page-archived', view: 'archived', label: 'Arquivados', description: 'Perfis fora do radar', icon: <Archive size={15} /> },

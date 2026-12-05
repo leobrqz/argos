@@ -11,6 +11,7 @@ export function createSweepScheduler({
   archive,
   startScan,
   deliver = async () => {},
+  evaluateRules = async () => {},
   logger = console,
   tickMs = 15000,
 }) {
@@ -164,8 +165,30 @@ export function createSweepScheduler({
         summary,
       })
       setStateStatus(state, next.runItemId, 'done')
+      const snapshotEvents = archive.buildSnapshotEvents(next.handle, snapshot.snapshotKey)
+      if (snapshot.identityChange) {
+        snapshotEvents.push({
+          type: 'identity-change',
+          handle: snapshot.identityChange.to,
+          account: snapshot.identityChange.to,
+          at: snapshot.identityChange.detectedAt,
+          from: snapshot.identityChange.from,
+          to: snapshot.identityChange.to,
+        })
+      }
+      if (snapshotEvents.length > 0) void evaluateRules(snapshotEvents)
       const radar = archive.refreshRadar()
-      if (radar.changes.length > 0) void deliver('radar', radarPayload(radar))
+      if (radar.changes.length > 0) {
+        void deliver('radar', radarPayload(radar))
+        void evaluateRules(radar.changes.map((change) => ({
+          type: change.type === 'appeared' ? 'radar-appeared' : change.type === 'disappeared' ? 'radar-disappeared' : 'radar-relation',
+          handle: change.handle,
+          account: change.account,
+          at: radar.at,
+          from: change.from,
+          to: change.to,
+        })))
+      }
     } catch (error) {
       const code = error?.code ?? ''
       if (code === 'scan_busy' && next.attempts < 6) {

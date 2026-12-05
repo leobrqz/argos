@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Rss,
   Search,
+  Sparkles,
   Unlink,
   UserMinus,
   UserPlus,
@@ -18,6 +19,7 @@ import {
 import { ApiError } from './api'
 import { loadActivity, type ActivityEvent, type ActivityFeed, type ActivityType } from './activity'
 import { loadIdentityChanges, type IdentityChange } from './identity'
+import { loadInsights, type Insight } from './insights'
 
 const LAST_SEEN_KEY = 'argos.activity.lastSeen'
 
@@ -82,6 +84,8 @@ function eventDescription(event: ActivityEvent) {
 export function ActivityPage({ accounts, onOpenProfile }: { accounts: string[]; onOpenProfile?: (handle: string) => void }) {
   const [feed, setFeed] = useState<ActivityFeed | null>(null)
   const [identityChanges, setIdentityChanges] = useState<IdentityChange[]>([])
+  const [insights, setInsights] = useState<Insight[]>([])
+  const [tab, setTab] = useState<'feed' | 'insights'>('feed')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [account, setAccount] = useState('')
@@ -97,12 +101,14 @@ export function ActivityPage({ accounts, onOpenProfile }: { accounts: string[]; 
     setLoading(true)
     try {
       const since = period > 0 ? Date.now() - period * 24 * 60 * 60 * 1000 : 0
-      const [next, changes] = await Promise.all([
+      const [next, changes, insightData] = await Promise.all([
         loadActivity({ limit: 500, account, type, since }),
         loadIdentityChanges({ limit: 50, since }),
+        loadInsights(period || 365),
       ])
       setFeed(next)
       setIdentityChanges(changes)
+      setInsights(insightData.insights)
       setError('')
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : 'Não consegui carregar a atividade.')
@@ -158,13 +164,20 @@ export function ActivityPage({ accounts, onOpenProfile }: { accounts: string[]; 
   }
 
   const copy = async () => {
-    const lines = [
-      `## Atividade${account ? ` · @${account}` : ''}`,
-      `- Período: ${PERIODS.find((item) => item.value === period)?.label ?? 'Tudo'}`,
-      `- ${events.length} mudanças`,
-      '',
-      ...events.map((event) => `- ${formatDay(event.at)} ${formatTime(event.at)} · ${event.type} · @${event.handle} · @${event.account}`),
-    ]
+    const lines = tab === 'insights'
+      ? [
+        '## Insights e anomalias',
+        `- Período: ${PERIODS.find((item) => item.value === period)?.label ?? 'Tudo'}`,
+        '',
+        ...insights.map((insight) => `- [${insight.severity}] ${insight.title} — ${insight.description}`),
+      ]
+      : [
+        `## Atividade${account ? ` · @${account}` : ''}`,
+        `- Período: ${PERIODS.find((item) => item.value === period)?.label ?? 'Tudo'}`,
+        `- ${events.length} mudanças`,
+        '',
+        ...events.map((event) => `- ${formatDay(event.at)} ${formatTime(event.at)} · ${event.type} · @${event.handle} · @${event.account}`),
+      ]
     try {
       await navigator.clipboard.writeText(lines.join('\n'))
       setNotice('Resumo copiado.')
@@ -191,6 +204,13 @@ export function ActivityPage({ accounts, onOpenProfile }: { accounts: string[]; 
         </div>
       </section>
 
+      <div className="activity-tabs" role="tablist">
+        <button type="button" role="tab" aria-selected={tab === 'feed'} className={tab === 'feed' ? 'is-active' : ''} onClick={() => setTab('feed')}>Mudanças <span>{feed?.total ?? 0}</span></button>
+        <button type="button" role="tab" aria-selected={tab === 'insights'} className={tab === 'insights' ? 'is-active' : ''} onClick={() => setTab('insights')}><Sparkles size={13} /> Insights <span>{insights.length}</span></button>
+      </div>
+
+      {tab === 'feed' ? (
+        <>
       <section className="activity-stats">
         <button type="button" className={`activity-stat is-up ${type === 'new-follower' ? 'is-active' : ''}`} onClick={() => setType(type === 'new-follower' ? '' : 'new-follower')}>
           <UserPlus size={16} /><strong>{stats['new-follower']}</strong><span>novos seguidores</span>
@@ -291,6 +311,48 @@ export function ActivityPage({ accounts, onOpenProfile }: { accounts: string[]; 
       )}
 
       {feed && events.length > 0 && <p className="activity-footnote">Mostrando {events.length} de {feed.total} mudanças · feed calculado a partir das verificações completas.</p>}
+        </>
+      ) : (
+        <section className="insights-section">
+          <header>
+            <div><h3>Insights e anomalias</h3><span>Padrões fora do comum no período selecionado.</span></div>
+            <div className="insights-section__tools">
+              <div className="activity-periods">
+                {PERIODS.map((item) => <button type="button" key={item.value} className={period === item.value ? 'is-active' : ''} onClick={() => setPeriod(item.value)}>{item.label}</button>)}
+              </div>
+              <span className="insights-count">{insights.length}</span>
+            </div>
+          </header>
+          {loading ? (
+            <div className="activity-loading"><Loader2 size={18} className="sweep-spin" /><span>Analisando o período…</span></div>
+          ) : insights.length === 0 ? (
+            <div className="activity-empty">
+              <span className="activity-empty__icon"><Sparkles size={22} /></span>
+              <strong>Nenhuma anomalia encontrada</strong>
+              <p>O período está dentro do padrão. Amplie o intervalo ou espere mais verificações.</p>
+            </div>
+          ) : (
+            <div className="insight-grid">
+              {insights.map((insight) => (
+                <article className={`insight-card is-${insight.severity}`} key={insight.id}>
+                  <header><span className="insight-card__icon"><Sparkles size={14} /></span><div><strong>{insight.title}</strong><small>{insight.type} · {formatDay(insight.at)}</small></div></header>
+                  <p>{insight.description}</p>
+                  <div className="insight-card__chips">
+                    {insight.handles.slice(0, 5).map((handle) => <span key={`h-${handle}`}>@{handle}</span>)}
+                    {insight.accounts.filter((account) => !insight.handles.includes(account)).slice(0, 4).map((account) => <span key={`a-${account}`} className="is-account">@{account}</span>)}
+                  </div>
+                  <footer>
+                    <span className={`insight-severity is-${insight.severity}`}>{insight.severity === 'high' ? 'Alta' : insight.severity === 'medium' ? 'Média' : 'Baixa'}</span>
+                    {onOpenProfile && insight.accounts.some((account) => accounts.includes(account)) && (
+                      <button type="button" className="text-button" onClick={() => onOpenProfile(insight.accounts.find((account) => accounts.includes(account))!)}>Abrir painel</button>
+                    )}
+                  </footer>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   )
 }

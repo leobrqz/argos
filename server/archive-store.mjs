@@ -8,6 +8,9 @@ import { ACTIVITY_TYPES, buildActivityFeed } from './activity-core.mjs'
 import { buildComparison } from './compare-core.mjs'
 import { detectCommunities } from './community-core.mjs'
 import { computeRadarPresence, diffRadarState } from './radar-core.mjs'
+import { eventKey, matchesRule, normalizeRuleInput } from './rules-core.mjs'
+import { buildInsights } from './insights-core.mjs'
+import { recommendCoverage } from './coverage-core.mjs'
 
 export const DEFAULT_DB_FILE = path.join(process.cwd(), 'data', 'argos.db')
 export const BACKUP_FORMAT = 'argos-local-backup'
@@ -213,6 +216,54 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       detected_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_username_changes_at ON username_changes (detected_at DESC);
+    CREATE TABLE IF NOT EXISTS rules (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      trigger TEXT NOT NULL,
+      scope TEXT NOT NULL DEFAULT '{}',
+      action TEXT NOT NULL,
+      action_config TEXT NOT NULL DEFAULT '{}',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      last_triggered_at INTEGER,
+      trigger_count INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS rule_runs (
+      id TEXT PRIMARY KEY,
+      rule_id TEXT NOT NULL,
+      rule_name TEXT NOT NULL,
+      event_key TEXT NOT NULL,
+      event_type TEXT NOT NULL,
+      handle TEXT,
+      account TEXT,
+      at INTEGER NOT NULL,
+      status TEXT NOT NULL,
+      message TEXT,
+      created_at INTEGER NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_rule_runs_unique ON rule_runs (rule_id, event_key);
+    CREATE INDEX IF NOT EXISTS idx_rule_runs_at ON rule_runs (created_at DESC);
+    CREATE TABLE IF NOT EXISTS cases (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'open',
+      color TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS case_items (
+      id TEXT PRIMARY KEY,
+      case_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      handle TEXT,
+      title TEXT NOT NULL DEFAULT '',
+      body TEXT NOT NULL DEFAULT '',
+      at INTEGER,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_case_items_case ON case_items (case_id, created_at ASC);
   `)
 
   const flaggedColumns = db.prepare('PRAGMA table_info(flagged_profiles)').all().map((column) => column.name)
@@ -341,6 +392,33 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
   `)
   const selectUsernameChanges = db.prepare('SELECT * FROM username_changes ORDER BY detected_at DESC LIMIT ?')
   const selectUsernameChangesByUser = db.prepare('SELECT * FROM username_changes WHERE user_id = ? ORDER BY detected_at ASC')
+  const selectRules = db.prepare('SELECT * FROM rules ORDER BY created_at ASC')
+  const selectRule = db.prepare('SELECT * FROM rules WHERE id = ?')
+  const insertRule = db.prepare(`
+    INSERT INTO rules (id, name, enabled, trigger, scope, action, action_config, created_at, updated_at, last_triggered_at, trigger_count)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `)
+  const updateRuleRow = db.prepare(`
+    UPDATE rules SET name = ?, enabled = ?, trigger = ?, scope = ?, action = ?, action_config = ?, updated_at = ? WHERE id = ?
+  `)
+  const deleteRuleRow = db.prepare('DELETE FROM rules WHERE id = ?')
+  const deleteRuleRuns = db.prepare('DELETE FROM rule_runs WHERE rule_id = ?')
+  const touchRuleTrigger = db.prepare('UPDATE rules SET last_triggered_at = ?, trigger_count = trigger_count + 1 WHERE id = ?')
+  const selectRuleRunKey = db.prepare('SELECT id FROM rule_runs WHERE rule_id = ? AND event_key = ?')
+  const insertRuleRun = db.prepare(`
+    INSERT INTO rule_runs (id, rule_id, rule_name, event_key, event_type, handle, account, at, status, message, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `)
+  const selectRuleRuns = db.prepare('SELECT * FROM rule_runs ORDER BY created_at DESC LIMIT ?')
+  const selectCases = db.prepare('SELECT * FROM cases ORDER BY updated_at DESC, created_at DESC')
+  const selectCase = db.prepare('SELECT * FROM cases WHERE id = ?')
+  const insertCase = db.prepare('INSERT INTO cases (id, name, description, status, color, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+  const updateCaseRow = db.prepare('UPDATE cases SET name = ?, description = ?, status = ?, color = ?, updated_at = ? WHERE id = ?')
+  const deleteCaseRow = db.prepare('DELETE FROM cases WHERE id = ?')
+  const deleteCaseItems = db.prepare('DELETE FROM case_items WHERE case_id = ?')
+  const selectCaseItems = db.prepare('SELECT * FROM case_items WHERE case_id = ? ORDER BY created_at ASC')
+  const insertCaseItem = db.prepare('INSERT INTO case_items (id, case_id, kind, handle, title, body, at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+  const deleteCaseItemRow = db.prepare('DELETE FROM case_items WHERE id = ? AND case_id = ?')
   const edgeCache = new Map()
   let graphCache = null
   let historyCache = null
@@ -644,6 +722,339 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       .slice(0, max)
       .map((row) => ({ handle: row.handle, note: row.note ?? '', enabled: Boolean(row.enabled) }))
     return { profiles, notes, alerts: alertResults, radar }
+  }
+
+  function rowToRule(row) {
+    return {
+      id: row.id,
+      name: row.name,
+      enabled: Boolean(row.enabled),
+      trigger: row.trigger,
+      scope: parseJson(row.scope, {}),
+      action: row.action,
+      actionConfig: parseJson(row.action_config, {}),
+      createdAt: Number(row.created_at),
+      updatedAt: Number(row.updated_at),
+      lastTriggeredAt: row.last_triggered_at === null ? null : Number(row.last_triggered_at),
+      triggerCount: Number(row.trigger_count),
+    }
+  }
+
+  function loadRules() {
+    return selectRules.all().map(rowToRule)
+  }
+
+  function loadRule(id) {
+    const row = selectRule.get(id)
+    return row ? rowToRule(row) : null
+  }
+
+  function saveRule(id, input) {
+    const normalized = normalizeRuleInput(input)
+    const now = Date.now()
+    const ruleId = typeof id === 'string' && id ? id : crypto.randomUUID()
+    const existing = selectRule.get(ruleId)
+    if (existing) {
+      updateRuleRow.run(
+        normalized.name,
+        normalized.enabled ? 1 : 0,
+        normalized.trigger,
+        JSON.stringify(normalized.scope),
+        normalized.action,
+        JSON.stringify(normalized.actionConfig),
+        now,
+        ruleId,
+      )
+    } else {
+      insertRule.run(
+        ruleId,
+        normalized.name,
+        normalized.enabled ? 1 : 0,
+        normalized.trigger,
+        JSON.stringify(normalized.scope),
+        normalized.action,
+        JSON.stringify(normalized.actionConfig),
+        now,
+        now,
+        null,
+        0,
+      )
+    }
+    return loadRule(ruleId)
+  }
+
+  function deleteRule(id) {
+    const ruleId = typeof id === 'string' ? id : ''
+    if (!ruleId) return false
+    deleteRuleRuns.run(ruleId)
+    const result = deleteRuleRow.run(ruleId)
+    return Number(result.changes) > 0
+  }
+
+  function setRuleEnabled(id, enabled) {
+    const rule = loadRule(id)
+    if (!rule) throw new Error('Regra não encontrada.')
+    return saveRule(id, { ...rule, enabled })
+  }
+
+  function hasRuleRun(ruleId, key) {
+    return Boolean(selectRuleRunKey.get(ruleId, key))
+  }
+
+  function recordRuleRun({ rule, event, status = 'ok', message = '' }) {
+    const key = eventKey(event)
+    if (hasRuleRun(rule.id, key)) return null
+    const id = crypto.randomUUID()
+    const now = Date.now()
+    insertRuleRun.run(
+      id,
+      rule.id,
+      rule.name,
+      key,
+      event.type,
+      event.handle ?? null,
+      event.account ?? null,
+      Number(event.at) || now,
+      status,
+      message || null,
+      now,
+    )
+    touchRuleTrigger.run(now, rule.id)
+    return { id, ruleId: rule.id, ruleName: rule.name, eventKey: key, status, message, at: Number(event.at) || now }
+  }
+
+  function loadRuleRuns(limit = 80) {
+    return selectRuleRuns.all(Math.max(1, Math.min(300, Number(limit) || 80))).map((row) => ({
+      id: row.id,
+      ruleId: row.rule_id,
+      ruleName: row.rule_name,
+      eventType: row.event_type,
+      handle: row.handle,
+      account: row.account,
+      at: Number(row.at),
+      status: row.status,
+      message: row.message ?? '',
+      createdAt: Number(row.created_at),
+    }))
+  }
+
+  function buildSnapshotEvents(handleInput, snapshotKey) {    const handle = normalizeHandle(handleInput)
+    if (!handle) return []
+    const rows = db.prepare('SELECT * FROM snapshots WHERE account_handle = ? ORDER BY captured_at ASC').all(handle)
+    const index = rows.findIndex((row) => row.snapshot_key === snapshotKey)
+    if (index <= 0) return []
+    const current = rows[index]
+    const previous = rows[index - 1]
+    if (current.truncated || current.limited_by_instagram || previous.truncated || previous.limited_by_instagram) return []
+    const previousLists = snapshotListsCached(previous.snapshot_key)
+    const currentLists = snapshotListsCached(current.snapshot_key)
+    const beforeFollowers = toSet(previousLists.followers)
+    const beforeFollowing = toSet(previousLists.following)
+    const afterFollowers = toSet(currentLists.followers)
+    const afterFollowing = toSet(currentLists.following)
+    const handles = new Set([...beforeFollowers, ...beforeFollowing, ...afterFollowers, ...afterFollowing])
+    const events = []
+    const at = Number(current.captured_at)
+    const push = (type, target, extra = {}) => events.push({ type, handle: target, account: handle, at, ...extra })
+    for (const target of handles) {
+      const wasFollower = beforeFollowers.has(target)
+      const wasFollowing = beforeFollowing.has(target)
+      const isFollower = afterFollowers.has(target)
+      const isFollowing = afterFollowing.has(target)
+      const wasMutual = wasFollower && wasFollowing
+      const isMutual = isFollower && isFollowing
+      if (!wasMutual && isMutual) {
+        push('became-mutual', target)
+        continue
+      }
+      if (wasMutual && !isMutual) {
+        push('lost-mutual', target)
+        continue
+      }
+      if (!wasFollower && isFollower) push('new-follower', target)
+      if (wasFollower && !isFollower) push('lost-follower', target)
+      if (!wasFollowing && isFollowing) push('new-following', target)
+      if (wasFollowing && !isFollowing) push('stopped-following', target)
+    }
+    const lostCount = [...beforeFollowers].filter((item) => !afterFollowers.has(item)).length
+    const gainedCount = [...afterFollowers].filter((item) => !beforeFollowers.has(item)).length
+    if (lostCount > 0) events.push({ type: 'follower-drop', handle, account: handle, at, count: lostCount })
+    if (gainedCount > 0) events.push({ type: 'follower-gain', handle, account: handle, at, count: gainedCount })
+    return events
+  }
+
+  function getRecentRuleEvents(limit = 300) {
+    const events = []
+    const accounts = db.prepare('SELECT DISTINCT account_handle FROM snapshots').all()
+    for (const account of accounts) {
+      const latest = selectLatestSnapshot.get(account.account_handle)
+      if (!latest) continue
+      events.push(...buildSnapshotEvents(account.account_handle, latest.snapshot_key))
+    }
+    for (const row of selectRadarEvents.all(100)) {
+      events.push({
+        type: row.type === 'appeared' ? 'radar-appeared' : row.type === 'disappeared' ? 'radar-disappeared' : 'radar-relation',
+        handle: row.handle,
+        account: row.account,
+        at: Number(row.at),
+        from: row.from_relation,
+        to: row.to_relation,
+      })
+    }
+    for (const change of loadIdentityChanges(100)) {
+      events.push({ type: 'identity-change', handle: change.to, account: change.to, at: change.detectedAt, from: change.from, to: change.to })
+    }
+    return events.sort((a, b) => b.at - a.at).slice(0, Math.max(1, Math.min(1000, Number(limit) || 300)))
+  }
+
+  function previewRule(input) {
+    const rule = { ...normalizeRuleInput(input), enabled: true, id: 'preview' }
+    const alerts = new Set(loadAlerts().map((alert) => alert.handle))
+    const events = getRecentRuleEvents(300)
+      .map((event) => ({ ...event, alerted: Boolean(alerts.has(event.account) || alerts.has(event.handle)) }))
+      .filter((event) => matchesRule(rule, event))
+    return { total: events.length, matches: events.slice(0, 10) }
+  }
+
+  function rowToCase(row, itemCount = 0) {
+    return {
+      id: row.id,
+      name: row.name,
+      description: row.description ?? '',
+      status: row.status === 'archived' ? 'archived' : 'open',
+      color: row.color ?? '',
+      createdAt: Number(row.created_at),
+      updatedAt: Number(row.updated_at),
+      itemCount,
+    }
+  }
+
+  function loadCases() {
+    return selectCases.all().map((row) => rowToCase(row, Number(db.prepare('SELECT COUNT(*) AS n FROM case_items WHERE case_id = ?').get(row.id).n)))
+  }
+
+  function saveCase(id, input = {}) {
+    const name = typeof input.name === 'string' ? input.name.trim().slice(0, 80) : ''
+    if (!name) throw new Error('Dê um nome para o caso.')
+    const description = typeof input.description === 'string' ? input.description.trim().slice(0, 4000) : ''
+    const status = input.status === 'archived' ? 'archived' : 'open'
+    const color = typeof input.color === 'string' ? input.color.slice(0, 20) : ''
+    const now = Date.now()
+    const caseId = typeof id === 'string' && id ? id : crypto.randomUUID()
+    if (selectCase.get(caseId)) updateCaseRow.run(name, description, status, color, now, caseId)
+    else insertCase.run(caseId, name, description, status, color, now, now)
+    return rowToCase(selectCase.get(caseId), Number(db.prepare('SELECT COUNT(*) AS n FROM case_items WHERE case_id = ?').get(caseId).n))
+  }
+
+  function deleteCase(id) {
+    const caseId = typeof id === 'string' ? id : ''
+    if (!caseId) return false
+    deleteCaseItems.run(caseId)
+    const result = deleteCaseRow.run(caseId)
+    return Number(result.changes) > 0
+  }
+
+  function addCaseItem(caseId, input = {}) {
+    if (!selectCase.get(caseId)) throw new Error('Caso não encontrado.')
+    const kind = ['profile', 'radar', 'alert', 'note'].includes(input.kind) ? input.kind : ''
+    if (!kind) throw new Error('Tipo de item inválido.')
+    const handle = kind === 'note' ? null : normalizeHandle(input.handle)
+    if (kind !== 'note' && !handle) throw new Error('Informe um @ válido.')
+    const title = typeof input.title === 'string' ? input.title.trim().slice(0, 200) : ''
+    const body = typeof input.body === 'string' ? input.body.trim().slice(0, 4000) : ''
+    if (kind === 'note' && !body) throw new Error('Escreva a nota.')
+    const at = Number(input.at) || null
+    const id = crypto.randomUUID()
+    insertCaseItem.run(id, caseId, kind, handle, title, body, at, Date.now())
+    db.prepare('UPDATE cases SET updated_at = ? WHERE id = ?').run(Date.now(), caseId)
+    return id
+  }
+
+  function removeCaseItem(caseId, itemId) {
+    const result = deleteCaseItemRow.run(itemId, caseId)
+    if (Number(result.changes) > 0) db.prepare('UPDATE cases SET updated_at = ? WHERE id = ?').run(Date.now(), caseId)
+    return Number(result.changes) > 0
+  }
+
+  function loadCase(id) {    const row = selectCase.get(id)
+    if (!row) return null
+    const items = selectCaseItems.all(id).map((item) => {
+      const base = {
+        id: item.id,
+        kind: item.kind,
+        handle: item.handle,
+        title: item.title ?? '',
+        body: item.body ?? '',
+        at: item.at === null ? null : Number(item.at),
+        createdAt: Number(item.created_at),
+      }
+      if (item.kind === 'profile' && item.handle) {
+        const snapshot = selectLatestSnapshot.get(item.handle)
+        const alert = selectAlert.get(item.handle)
+        return {
+          ...base,
+          followersCount: snapshot ? Number(snapshot.followers_count) : null,
+          followingCount: snapshot ? Number(snapshot.following_count) : null,
+          capturedAt: snapshot ? Number(snapshot.captured_at) : null,
+          alertLevel: alert ? (alert.level === 'danger' ? 'danger' : 'attention') : null,
+        }
+      }
+      if (item.kind === 'alert' && item.handle) {
+        const alert = selectAlert.get(item.handle)
+        return { ...base, level: alert?.level === 'danger' ? 'danger' : 'attention', reason: alert?.reason ?? '' }
+      }
+      return base
+    })
+    const profileAccounts = new Set(items.filter((item) => item.kind === 'profile' && item.handle).map((item) => item.handle))
+    const watchedHandles = new Set(items.filter((item) => item.handle).map((item) => item.handle))
+    const feed = getActivityFeed({ limit: 1000 })
+    const activity = feed.events
+      .filter((event) => profileAccounts.has(event.account) || watchedHandles.has(event.handle))
+      .slice(0, 100)
+      .map((event) => ({ kind: 'activity', ...event }))
+    const notes = items
+      .filter((item) => item.kind === 'note')
+      .map((item) => ({ kind: 'note', id: item.id, at: item.at ?? item.createdAt, title: item.title, body: item.body, createdAt: item.createdAt }))
+    const timeline = [...activity, ...notes].sort((a, b) => b.at - a.at).slice(0, 120)
+    return {
+      case: rowToCase(row, items.length),
+      items,
+      timeline,
+    }
+  }
+
+  function getInsights(days = 30) {
+    const period = Math.max(1, Math.min(365, Number(days) || 30))
+    const now = Date.now()
+    const archived = new Set(loadArchived())
+    const rows = db.prepare('SELECT * FROM snapshots ORDER BY captured_at ASC').all()
+    const byAccount = new Map()
+    for (const row of rows) {
+      if (archived.has(row.account_handle)) continue
+      if (!byAccount.has(row.account_handle)) byAccount.set(row.account_handle, [])
+      byAccount.get(row.account_handle).push({
+        capturedAt: Number(row.captured_at),
+        followers: Number(row.followers_count),
+        partial: Boolean(row.truncated || row.limited_by_instagram),
+      })
+    }
+    const seriesByAccount = [...byAccount.entries()].map(([handle, series]) => ({ handle, series }))
+    const events = getActivityFeed({ limit: 1000 }).events
+    const graph = getGraph()
+    const alerts = loadAlerts()
+    return {
+      insights: buildInsights({ seriesByAccount, events, graph, alerts, days: period, now }),
+      days: period,
+      generatedAt: now,
+    }
+  }
+
+  function getCoverageRecommendations(limit = 8) {
+    const graph = getGraph()
+    return {
+      suggestions: recommendCoverage(graph, { limit }),
+      generatedAt: Date.now(),
+    }
   }
 
   function loadArchived() {
@@ -1701,7 +2112,8 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     }
 
     invalidateCaches()
-    recordIdentity(handle, data.userId)
+    const identityChange = recordIdentity(handle, data.userId)
+    if (identityChange) snapshot.identityChange = identityChange
     return snapshot
   }
 
@@ -1744,6 +2156,17 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       identities: db.prepare('SELECT user_id, handle, updated_at FROM account_identities ORDER BY updated_at ASC').all()
         .map((row) => ({ userId: row.user_id, handle: row.handle, updatedAt: Number(row.updated_at) })),
       usernameChanges: loadIdentityChanges(500),
+      rules: loadRules(),
+      cases: loadCases().map((item) => ({
+        ...item,
+        items: (loadCase(item.id)?.items ?? []).map((entry) => ({
+          kind: entry.kind,
+          handle: entry.handle,
+          title: entry.title,
+          body: entry.body,
+          at: entry.at,
+        })),
+      })),
     }
   }
 
@@ -1929,6 +2352,23 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
           insertChange.run(entry.id ?? crypto.randomUUID(), userId, from, to, Number(entry.detectedAt) || Date.now())
         }
       }
+      if (Array.isArray(backup.rules)) {
+        for (const entry of backup.rules) {
+          try {
+            saveRule(null, entry)
+          } catch { /* entradas inválidas do backup são ignoradas */ }
+        }
+      }
+      if (Array.isArray(backup.cases)) {
+        for (const entry of backup.cases) {
+          try {
+            const saved = saveCase(null, entry)
+            for (const item of entry.items ?? []) {
+              try { addCaseItem(saved.id, item) } catch { /* item inválido */ }
+            }
+          } catch { /* caso inválido */ }
+        }
+      }
       db.exec('COMMIT')
     } catch (error) {
       db.exec('ROLLBACK')
@@ -2015,6 +2455,23 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     getIdentity,
     loadIdentityChanges,
     search,
+    loadRules,
+    saveRule,
+    deleteRule,
+    setRuleEnabled,
+    hasRuleRun,
+    recordRuleRun,
+    loadRuleRuns,
+    buildSnapshotEvents,
+    previewRule,
+    loadCases,
+    saveCase,
+    deleteCase,
+    loadCase,
+    addCaseItem,
+    removeCaseItem,
+    getInsights,
+    getCoverageRecommendations,
     saveSnapshot,
     createBackup,
     restoreBackup,

@@ -11,6 +11,7 @@ import { ACTIVITY_TYPES } from './activity-core.mjs'
 import { createSweepScheduler } from './sweep-scheduler.mjs'
 import { deliverToWebhooks, postWebhook, testPayload } from './webhooks.mjs'
 import { radarPayload } from './radar-core.mjs'
+import { createRuleEngine } from './rule-engine.mjs'
 import { findFirefoxSession } from './firefox-session.mjs'
 import {
   clearManualSession,
@@ -29,10 +30,12 @@ const SCAN_TIMEOUT_MS = Number(process.env.ARGOS_SCAN_TIMEOUT_MS) || 15 * 60 * 1
 const jobs = new Map()
 let activeJobId = null
 const archive = createArchiveStore()
+const ruleEngine = createRuleEngine({ archive })
 const scheduler = createSweepScheduler({
   archive,
   startScan: startScheduledScan,
   deliver: (event, payload) => deliverToWebhooks({ archive, event, payload }),
+  evaluateRules: (events) => ruleEngine.evaluate(events),
 })
 
 const app = express()
@@ -177,6 +180,14 @@ async function refreshRadarAndNotify() {
   const result = archive.refreshRadar()
   if (result.changes.length > 0) {
     await deliverToWebhooks({ archive, event: 'radar', payload: radarPayload(result) })
+    await ruleEngine.evaluate(result.changes.map((change) => ({
+      type: change.type === 'appeared' ? 'radar-appeared' : change.type === 'disappeared' ? 'radar-disappeared' : 'radar-relation',
+      handle: change.handle,
+      account: change.account,
+      at: result.at,
+      from: change.from,
+      to: change.to,
+    })))
   }
   return result
 }
@@ -272,6 +283,18 @@ app.get('/api/archive/lists/:snapshotKey', (request, response) => {
 app.post('/api/archive/snapshots', (request, response) => {
   try {
     const snapshot = archive.saveSnapshot(request.body?.handle, request.body)
+    const events = archive.buildSnapshotEvents(snapshot.accountHandle, snapshot.snapshotKey)
+    if (snapshot.identityChange) {
+      events.push({
+        type: 'identity-change',
+        handle: snapshot.identityChange.to,
+        account: snapshot.identityChange.to,
+        at: snapshot.identityChange.detectedAt,
+        from: snapshot.identityChange.from,
+        to: snapshot.identityChange.to,
+      })
+    }
+    void ruleEngine.evaluate(events)
     void refreshRadarAndNotify()
     return response.status(201).json(snapshot)
   } catch (error) {
@@ -611,6 +634,117 @@ app.get('/api/identity-changes', (request, response) => {
   const limit = Math.min(300, Math.max(1, Number(request.query.limit) || 50))
   const since = Math.max(0, Number(request.query.since) || 0)
   response.json({ changes: archive.loadIdentityChanges(limit, since) })
+})
+
+app.get('/api/insights', (request, response) => {
+  const days = Math.min(365, Math.max(1, Number(request.query.days) || 30))
+  response.json(archive.getInsights(days))
+})
+
+app.get('/api/coverage', (request, response) => {
+  const limit = Math.min(30, Math.max(1, Number(request.query.limit) || 8))
+  response.json(archive.getCoverageRecommendations(limit))
+})
+
+app.get('/api/rules', (request, response) => {
+  response.json({ rules: archive.loadRules(), runs: archive.loadRuleRuns(80) })
+})
+
+app.get('/api/rules/runs', (request, response) => {
+  response.json({ runs: archive.loadRuleRuns(Number(request.query.limit) || 80) })
+})
+
+app.post('/api/rules', (request, response) => {
+  try {
+    return response.status(201).json(archive.saveRule(null, request.body))
+  } catch (error) {
+    return response.status(400).json({
+      error: { code: 'invalid_rule', message: error instanceof Error ? error.message : 'Não consegui salvar esta regra.' },
+    })
+  }
+})
+
+app.post('/api/rules/preview', (request, response) => {
+  try {
+    return response.json(archive.previewRule(request.body))
+  } catch (error) {
+    return response.status(400).json({
+      error: { code: 'invalid_rule_preview', message: error instanceof Error ? error.message : 'Não consegui simular esta regra.' },
+    })
+  }
+})
+
+app.put('/api/rules/:id', (request, response) => {
+  try {
+    return response.json(archive.saveRule(request.params.id, request.body))
+  } catch (error) {
+    return response.status(400).json({
+      error: { code: 'invalid_rule', message: error instanceof Error ? error.message : 'Não consegui salvar esta regra.' },
+    })
+  }
+})
+
+app.put('/api/rules/:id/enabled', (request, response) => {
+  try {
+    return response.json(archive.setRuleEnabled(request.params.id, Boolean(request.body?.enabled)))
+  } catch (error) {
+    return response.status(400).json({
+      error: { code: 'rule_toggle_failed', message: error instanceof Error ? error.message : 'Não consegui alterar esta regra.' },
+    })
+  }
+})
+
+app.delete('/api/rules/:id', (request, response) => {
+  response.json({ removed: archive.deleteRule(request.params.id) })
+})
+
+app.get('/api/cases', (request, response) => {
+  response.json({ cases: archive.loadCases() })
+})
+
+app.post('/api/cases', (request, response) => {
+  try {
+    return response.status(201).json(archive.saveCase(null, request.body))
+  } catch (error) {
+    return response.status(400).json({
+      error: { code: 'invalid_case', message: error instanceof Error ? error.message : 'Não consegui salvar este caso.' },
+    })
+  }
+})
+
+app.get('/api/cases/:id', (request, response) => {
+  const found = archive.loadCase(request.params.id)
+  if (!found) return response.status(404).json({ error: { code: 'case_not_found', message: 'Caso não encontrado.' } })
+  return response.json(found)
+})
+
+app.put('/api/cases/:id', (request, response) => {
+  try {
+    return response.json(archive.saveCase(request.params.id, request.body))
+  } catch (error) {
+    return response.status(400).json({
+      error: { code: 'invalid_case', message: error instanceof Error ? error.message : 'Não consegui salvar este caso.' },
+    })
+  }
+})
+
+app.delete('/api/cases/:id', (request, response) => {
+  response.json({ removed: archive.deleteCase(request.params.id) })
+})
+
+app.post('/api/cases/:id/items', (request, response) => {
+  try {
+    const id = archive.addCaseItem(request.params.id, request.body)
+    return response.status(201).json({ id, case: archive.loadCase(request.params.id) })
+  } catch (error) {
+    return response.status(400).json({
+      error: { code: 'invalid_case_item', message: error instanceof Error ? error.message : 'Não consegui adicionar este item.' },
+    })
+  }
+})
+
+app.delete('/api/cases/:id/items/:itemId', (request, response) => {
+  response.json({ removed: archive.removeCaseItem(request.params.id, request.params.itemId) })
 })
 
 app.get('/api/alerts', (request, response) => {

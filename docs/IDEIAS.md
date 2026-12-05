@@ -6,7 +6,7 @@ Backlog de features do Argos. Nada aqui deve ser implementado sem pedido explíc
 
 ### Regras automáticas de alerta
 
-**Status:** aprovada em 05/12/2026 — **não implementar ainda**.
+**Status:** implementada em 05/12/2026.
 
 **Objetivo:** transformar radar, alertas, webhooks e diffs em automações declarativas, sem o usuário precisar criar uma varredura para cada caso.
 

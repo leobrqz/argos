@@ -8,6 +8,7 @@ import {
   ArrowLeftRight,
   ArrowUpRight,
   Archive,
+  Briefcase,
   CalendarClock,
   Check,
   ChevronDown,
@@ -35,6 +36,7 @@ import {
   UserRound,
   Users,
   UsersRound,
+  WandSparkles,
   WifiOff,
   X,
 } from 'lucide-react'
@@ -67,9 +69,12 @@ import { ActivityPage } from './ActivityPage'
 import { ComparePage } from './ComparePage'
 import { AlertsPage } from './AlertsPage'
 import { RadarPage } from './RadarPage'
+import { RulesPage } from './RulesPage'
+import { CasesPage } from './CasesPage'
 import { ProfileCharts } from './ProfileCharts'
 import { CommandPalette } from './CommandPalette'
 import { loadProfileHistory, type ProfileHistory } from './history'
+import { loadCoverage, type CoverageSuggestion } from './coverage'
 import {
   ApiError,
   clearManualConnection,
@@ -82,7 +87,7 @@ import {
   type ScanProgress,
 } from './api'
 
-type View = 'overview' | 'profiles' | 'archived' | 'graph' | 'history' | 'activity' | 'compare' | 'alerts' | 'radar' | 'sweeps' | 'network'
+type View = 'overview' | 'profiles' | 'archived' | 'graph' | 'history' | 'activity' | 'compare' | 'alerts' | 'radar' | 'rules' | 'cases' | 'sweeps' | 'network'
 type Notice = { kind: 'success' | 'error' | 'info'; message: string }
 const numberFormatter = new Intl.NumberFormat('pt-BR')
 const initialProgress: ScanProgress = { stage: 'starting', followers: 0, following: 0, message: 'Preparando a verificação…' }
@@ -712,6 +717,13 @@ function ProfilesPage({
 }) {
   const favoriteSet = useMemo(() => new Set(favorites), [favorites])
   const flaggedSet = useMemo(() => new Set(flagged), [flagged])
+  const [coverage, setCoverage] = useState<CoverageSuggestion[]>([])
+  useEffect(() => {
+    if (accounts.length === 0) return
+    let cancelled = false
+    loadCoverage(6).then((result) => { if (!cancelled) setCoverage(result.suggestions) }).catch(() => { /* sugestões são opcionais */ })
+    return () => { cancelled = true }
+  }, [accounts.length, snapshots.length])
   const profiles = useMemo(() => accounts.map((account) => {
     const history = snapshots
       .filter((snapshot) => snapshot.accountHandle === account.handle)
@@ -825,6 +837,31 @@ function ProfilesPage({
           </div>
         )}
       </section>
+
+      {coverage.length > 0 && (
+        <section className="coverage-section">
+          <div className="coverage-head">
+            <div><h2>Cobertura da rede</h2><p>Perfis que podem revelar mais conexões, pontes e comunidades se forem monitorados.</p></div>
+            <span>{coverage.length}</span>
+          </div>
+          <div className="coverage-grid">
+            {coverage.map((suggestion) => (
+              <article className="coverage-card" key={suggestion.handle}>
+                <header>
+                  <span className="profile-card__avatar">{suggestion.handle.slice(0, 1).toUpperCase()}</span>
+                  <div><strong>@{suggestion.handle}</strong><small>{suggestion.reason}</small></div>
+                  <span className="coverage-score">{suggestion.score}</span>
+                </header>
+                <div className="coverage-anchors">{suggestion.anchors.map((anchor) => <span key={anchor}>@{anchor}</span>)}</div>
+                <footer>
+                  <button type="button" className="button button--outline button--small" onClick={() => onScanProfile(suggestion.handle)}><ScanLine size={13} /> Verificar</button>
+                  <a href={`https://www.instagram.com/${encodeURIComponent(suggestion.handle)}/`} target="_blank" rel="noreferrer" className="text-button">Instagram <ArrowUpRight size={12} /></a>
+                </footer>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   )
 }
@@ -1277,22 +1314,24 @@ export default function App() {
   const latest = activeSnapshots[0]
   const previous = activeSnapshots[1]
   const networkSnapshot = networkSnapshotKey ? activeSnapshots.find((snapshot) => snapshot.snapshotKey === networkSnapshotKey) : undefined
-  const pageTitle = view === 'overview' ? 'Painel' : view === 'profiles' ? 'Perfis' : view === 'archived' ? 'Arquivados' : view === 'graph' ? 'Grafo' : view === 'history' ? 'Histórico' : view === 'activity' ? 'Atividade' : view === 'compare' ? 'Comparar' : view === 'alerts' ? 'Alertas' : view === 'radar' ? 'Radar' : view === 'sweeps' ? 'Varreduras' : 'Listas'
+  const pageTitle = view === 'overview' ? 'Painel' : view === 'profiles' ? 'Perfis' : view === 'archived' ? 'Arquivados' : view === 'graph' ? 'Grafo' : view === 'history' ? 'Histórico' : view === 'activity' ? 'Atividade' : view === 'compare' ? 'Comparar' : view === 'alerts' ? 'Alertas' : view === 'radar' ? 'Radar' : view === 'rules' ? 'Regras' : view === 'cases' ? 'Casos' : view === 'sweeps' ? 'Varreduras' : 'Listas'
   const topbarContext = view === 'profiles'
     ? `${count(activeAccounts.length)} ${activeAccounts.length === 1 ? 'acompanhado' : 'acompanhados'}`
     : view === 'archived' ? `${count(archived.length)} ${archived.length === 1 ? 'arquivado' : 'arquivados'}`
       : view === 'graph' ? 'Relações entre perfis'
-        : view === 'activity' ? 'Mudanças entre verificações'
+        : view === 'activity' ? 'Mudanças e insights'
           : view === 'compare' ? 'Audiências lado a lado'
             : view === 'alerts' ? `${count(flagged.length)} ${flagged.length === 1 ? 'sinalizado' : 'sinalizados'}`
               : view === 'radar' ? 'Handles sob observação'
-                : view === 'sweeps' ? 'Agendamentos e execuções'
-                  : activeHandle ? `@${activeHandle}` : ''
+                : view === 'rules' ? 'Automações do arquivo'
+                  : view === 'cases' ? 'Investigações organizadas'
+                    : view === 'sweeps' ? 'Agendamentos e execuções'
+                      : activeHandle ? `@${activeHandle}` : ''
 
   useEffect(() => {
     const historyNewer = activeSnapshots.find((snapshot) => snapshot.snapshotKey === newerKey) ?? activeSnapshots[0]
     const historyOlder = activeSnapshots.find((snapshot) => snapshot.snapshotKey === olderKey) ?? activeSnapshots[1]
-    const keys = view === 'profiles' || view === 'graph' || view === 'sweeps' || view === 'activity' || view === 'compare' || view === 'alerts' || view === 'radar'
+    const keys = view === 'profiles' || view === 'graph' || view === 'sweeps' || view === 'activity' || view === 'compare' || view === 'alerts' || view === 'radar' || view === 'rules' || view === 'cases'
       ? []
       : view === 'history'
         ? [historyOlder?.snapshotKey, historyNewer?.snapshotKey]
@@ -1679,6 +1718,8 @@ export default function App() {
           <button className={`nav-link ${view === 'compare' ? 'is-active' : ''}`} onClick={() => setView('compare')}><GitCompareArrows size={16} /><span>Comparar</span></button>
           <button className={`nav-link ${view === 'alerts' ? 'is-active' : ''}`} onClick={() => setView('alerts')}><TriangleAlert size={16} /><span>Alertas</span>{flagged.length > 0 && <span className="nav-count">{count(flagged.length)}</span>}</button>
           <button className={`nav-link ${view === 'radar' ? 'is-active' : ''}`} onClick={() => setView('radar')}><Radar size={16} /><span>Radar</span></button>
+          <button className={`nav-link ${view === 'rules' ? 'is-active' : ''}`} onClick={() => setView('rules')}><WandSparkles size={16} /><span>Regras</span></button>
+          <button className={`nav-link ${view === 'cases' ? 'is-active' : ''}`} onClick={() => setView('cases')}><Briefcase size={16} /><span>Casos</span></button>
           <button className={`nav-link ${view === 'sweeps' ? 'is-active' : ''}`} onClick={() => setView('sweeps')}><CalendarClock size={16} /><span>Varreduras</span></button>
           <button className={`nav-link ${view === 'network' ? 'is-active' : ''}`} onClick={goToNetwork}><UsersRound size={16} /><span>Listas</span></button>
         </nav>
@@ -1710,6 +1751,8 @@ export default function App() {
             {view === 'compare' && <ComparePage accounts={activeAccounts.map((account) => account.handle)} favorites={favorites.filter((handle) => !archived.includes(handle))} />}
             {view === 'alerts' && <AlertsPage accounts={activeAccounts.map((account) => account.handle)} onFlagsChanged={reloadFlags} />}
             {view === 'radar' && <RadarPage accounts={activeAccounts.map((account) => account.handle)} onOpenProfile={setAccount} />}
+            {view === 'rules' && <RulesPage accounts={activeAccounts.map((account) => account.handle)} />}
+            {view === 'cases' && <CasesPage accounts={activeAccounts.map((account) => account.handle)} onOpenProfile={setAccount} />}
             {view === 'sweeps' && <SweepsPage profiles={activeAccounts.map((account) => account.handle)} favorites={favorites.filter((handle) => !archived.includes(handle))} />}
             {view === 'network' && <NetworkPage snapshots={snapshots.filter((snapshot) => !archived.includes(snapshot.accountHandle))} selectedKey={networkSnapshot?.snapshotKey ?? ''} selectedLists={networkSnapshot ? listsByKey[networkSnapshot.snapshotKey] : undefined} favorites={favorites} flagged={flagged} onToggleFavorite={toggleFavorite} onToggleFlag={toggleFlag} onSelectSnapshot={openSnapshotLists} onBack={() => setNetworkSnapshotKey('')} onScan={beginScan} connection={connection} onOpenConnection={openConnection} />}
           </div>

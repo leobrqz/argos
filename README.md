@@ -112,6 +112,27 @@ O **Painel** de cada perfil ganhou o gráfico **Evolução do perfil**: linhas d
 
 Cada verificação salva o ID interno do perfil do Instagram. Se o mesmo ID aparecer depois com outro nome de usuário, o Argos registra a troca, mostra `@antigo → @novo` na Atividade, nos gráficos do perfil e no dossiê. O histórico antigo continua no @ anterior; a troca é um aviso, não uma fusão automática de dados.
 
+## Regras automáticas
+
+A página **Regras** faz o Argos agir sozinho quando algo acontece. Cada regra tem um **gatilho** (radar apareceu/sumiu/mudou, novo seguidor, seguidor perdido, passou/deixou de seguir, virou/desfez mútuo, queda/ganho de seguidores, troca de @), um **escopo** (todas as contas ou contas/handles específicos, limite de queda/ganho e “só sinalizados”) e uma **ação**:
+
+- criar/atualizar um alerta com nível e motivo;
+- disparar um webhook específico;
+- adicionar uma nota/tags ao dossiê;
+- colocar o handle no radar.
+
+As regras rodam depois de cada snapshot e de cada atualização do radar. O histórico de disparos mostra o evento, o resultado e o erro, e cada evento só executa a mesma regra uma vez.
+
+## Casos
+
+A página **Casos** organiza uma investigação em um lugar: nome, descrição, status e uma cor. Dentro do caso você anexa perfis monitorados, handles do radar, alertas e notas/evidências. O caso monta uma **linha do tempo** com as mudanças dos perfis anexados e as notas, mostra as contagens atuais de cada perfil e pode ser copiado como relatório em markdown.
+
+## Insights e cobertura
+
+A aba **Insights** dentro de Atividade detecta padrões fora do comum: quedas/ganhos de seguidores fora da média, várias pessoas entrando nos mesmos perfis na mesma janela, ondas de unfollow, novas pontes críticas e movimentação de perfis sinalizados. Cada insight é explicável e mostra os handles/contas envolvidos.
+
+Na página **Perfis**, a seção **Cobertura da rede** sugere os próximos perfis que valem uma verificação, com nota, quantidade de monitorados conectados e motivo (ponte crítica, grau, proximidade). O botão **Verificar** já abre a verificação com o @ escolhido.
+
 ## Arquivados
 
 O botão de arquivar no card de um perfil remove aquele perfil da lista ativa, dos favoritos, das análises e do grafo, sem apagar nenhuma verificação. A página **Arquivados**, acessível no topo de Perfis, lista esses perfis e permite desarquivá-los a qualquer momento.
@@ -120,7 +141,7 @@ O botão de arquivar no card de um perfil remove aquele perfil da lista ativa, d
 
 Perfis, verificações e listas ficam em `data/argos.db`, um banco SQLite local. Reiniciar o servidor, trocar a porta da interface ou fechar o navegador não apaga o histórico. Varreduras agendadas, webhooks e as últimas execuções também ficam no banco.
 
-Use **Dados e backup → Baixar backup** para guardar uma cópia JSON. **Restaurar um backup** adiciona as verificações ao histórico atual sem substituir os dados existentes. Notas, nível/motivo dos alertas, varreduras agendadas e webhooks também entram no backup.
+Use **Dados e backup → Baixar backup** para guardar uma cópia JSON. **Restaurar um backup** adiciona as verificações ao histórico atual sem substituir os dados existentes. Notas, nível/motivo dos alertas, varreduras, webhooks, regras, casos, radar e trocas de @ também entram no backup.
 
 Na primeira execução desta versão, o Argos tenta importar automaticamente um histórico antigo salvo no IndexedDB do navegador (`fio-social-archive`) quando o arquivo local ainda está vazio. Backups exportados pela versão anterior (`fio-local-backup`) também continuam aceitos.
 
@@ -130,6 +151,10 @@ Na primeira execução desta versão, o Argos tenta importar automaticamente um 
 - `server/archive-store.mjs` — banco SQLite com perfis, verificações, listas, favoritos e cache incremental do grafo.
 - `server/instagram.mjs` — automação Playwright e paginação das listas.
 - `server/radar-core.mjs` — presença e diffs do radar de handles.
+- `server/rules-core.mjs` — validação e matching das regras automáticas.
+- `server/rule-engine.mjs` — execução das ações e log de disparos.
+- `server/insights-core.mjs` — detecção de anomalias e padrões.
+- `server/coverage-core.mjs` — recomendação de cobertura do grafo.
 - `server/firefox-session.mjs` — leitura local dos cookies do Firefox.
 - `server/session-store.mjs` — sessão manual opcional em `data/session.json`.
 - `server/scan-core.mjs` — normalização, extração de perfil e paginação testável.
@@ -144,11 +169,14 @@ Na primeira execução desta versão, o Argos tenta importar automaticamente um 
 - `src/relationships.ts` — normalização de `@`, links e listas.
 - `src/db.ts` — cliente do arquivo local, favoritos, grafo, backup e migração do histórico antigo.
 - `src/activity.ts`, `src/compare.ts`, `src/alerts.ts`, `src/radar.ts`, `src/identity.ts`, `src/search.ts`, `src/history.ts` — clientes das visões derivadas.
+- `src/rules.ts`, `src/cases.ts`, `src/insights.ts`, `src/coverage.ts` — clientes de regras, casos, insights e cobertura.
 - `src/App.tsx` — painel, comparações, histórico, listas e diálogos.
 - `src/ActivityPage.tsx` — feed global de atividade.
 - `src/ComparePage.tsx` — comparação lado a lado.
 - `src/AlertsPage.tsx` — central de alertas.
 - `src/RadarPage.tsx` — radar de handles.
+- `src/RulesPage.tsx` — regras automáticas.
+- `src/CasesPage.tsx` — casos de investigação.
 - `src/ProfileCharts.tsx` — gráficos de crescimento e churn.
 - `src/CommandPalette.tsx` — busca global Ctrl+K.
 - `src/SweepsPage.tsx` — varreduras agendadas e webhooks.

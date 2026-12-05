@@ -29,6 +29,24 @@ Verificações automatizadas:
 npm test
 ```
 
+## CLI
+
+O Argos tem uma CLI local que fala com a mesma API e o mesmo arquivo da interface. Ela serve para operar o painel pelo terminal e para agentes (OpenCode, Codex etc.) com saída JSON.
+
+```bash
+npm run argos -- status
+npm run argos -- scan @perfil
+npm run argos -- activity --days 7
+npm run argos -- rules list --runs
+npm run argos -- cases report "Caso principal"
+npm run argos -- sweeps run Rotina --wait
+npm run argos -- backup export --out backup.json
+```
+
+Para usar o comando `argos` direto no terminal, rode `npm link` uma vez. Todas as opções, comandos, payloads de regras/casos/varreduras e exemplos de `--json` estão em [CLI.md](CLI.md).
+
+A CLI não abre outro banco nem substitui a interface: o `scan` salva o snapshot no mesmo `data/argos.db` e os comandos destrutivos exigem `--yes`.
+
 ## Conectar o Instagram
 
 1. Abra `instagram.com` no Firefox e confirme que você está logado.

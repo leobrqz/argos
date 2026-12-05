@@ -28,10 +28,11 @@ Argos é um painel local para acompanhar seguidores/seguindo de perfis do Instag
 npm run dev        # API (8787) + UI (5173) + receptor de webhooks (8790)
 npm run dev:api    # só a API
 npm run dev:web    # só o Vite
-npm test           # vitest (56 testes)
+npm test           # vitest (72 testes)
 npm run build      # tsc + vite build
 npm start          # API servindo dist/ em 8787
 npm run webhooks   # receptor local de webhooks em 127.0.0.1:8790
+npm run argos -- status   # CLI (ou npm link e depois argos status)
 ARGOS_HEADLESS=0 npm run dev   # scan com navegador visível
 ```
 
@@ -175,6 +176,19 @@ Erros seguem `{ error: { code, message } }`. Handles são normalizados (minúscu
 - `events[].type`: `first-seen`, `became-mutual`, `started-following`, `gained-follower`, `stopped-following`, `lost-follower`, `mutual-ended`.
 - `closeness.components`: `mutuality`, `reach`, `bridges`, `longevity`, `recency` (0–100).
 - Notas: `PUT /api/dossier/:handle/notes` com `{ note, tags }` (nota até 4000 chars, até 12 tags). Entram no backup.
+
+## CLI
+
+`bin/argos.mjs` + `cli/` form a CLI sem dependências novas que fala com a API local; ela não abre outro banco nem substitui a interface.
+
+- Comando global: `npm run argos -- <args>` ou `npm link` e `argos <args>`.
+- Opções: `--api <url>`, `--json`, `--quiet`, `--no-color`, `--color`, `--timeout`, `--debug`, `--yes`.
+- O `scan` acompanha o job, salva o snapshot via `POST /api/archive/snapshots` e mostra o diff; `--no-save` e `--no-wait` controlam isso, e `scan status|wait <jobId>` retoma um job.
+- Comandos de dados: `status`, `doctor`, `connection`, `profiles`, `history`, `activity`, `compare`, `insights`, `coverage`, `graph`, `dossier`, `notes`, `search`, `identities`, `digest`, `backup`, `api`, `open`.
+- Automação: `alerts`, `radar`, `rules` (create/edit/enable/disable/preview/runs/delete) e `cases` (itens, relatório e linha do tempo).
+- Agendamentos: `sweeps` (create/edit/run/runs/run-show/cancel) e `webhooks` (create/edit/test).
+- Comandos destrutivos exigem `--yes`; erros com `--json` saem como `{ error: { code, message, status } }`.
+- Regras de casos/varreduras aceitam `--file <json>`; a referência completa está em `CLI.md`.
 
 ## Interface
 

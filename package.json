@@ -6,6 +6,9 @@
   "engines": {
     "node": ">=24.0.0"
   },
+  "bin": {
+    "argos": "./bin/argos.mjs"
+  },
   "scripts": {
     "dev": "concurrently -k -n api,web,hooks -c green,cyan,magenta \"npm:dev:api\" \"npm:dev:web\" \"npm:webhooks\"",
     "dev:api": "node --watch server/index.mjs",
@@ -15,6 +18,7 @@
     "preview": "vite preview",
     "setup": "playwright install firefox",
     "webhooks": "node scripts/agent-webhook-receiver.mjs",
+    "argos": "node cli/argos.mjs",
     "test": "vitest run"
   },
   "dependencies": {

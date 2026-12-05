@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { DATA_DIR } from './paths.mjs'
 
-const DATA_DIR = path.join(process.cwd(), 'data')
 const SESSION_FILE = path.join(DATA_DIR, 'session.json')
 
 const COOKIE_NAMES = ['sessionid', 'csrftoken', 'ds_user_id']

@@ -3,8 +3,8 @@
 A CLI fala com a API local do Argos em `http://127.0.0.1:8787`. Ela não abre outro banco, não recria `data/argos.db` e não substitui a interface: é outra porta de entrada para o mesmo arquivo local.
 
 - **Node:** 24 ou superior.
-- **API:** precisa estar rodando (`npm run dev`, `npm run dev:api` ou `npm start`).
-- **Dados:** tudo continua em `data/argos.db`; verificações salvas pela CLI usam o mesmo fluxo da interface.
+- **API:** no checkout, rode `npm run dev`, `npm run dev:api` ou `npm start`; no pacote instalado, `argos serve`.
+- **Dados:** no checkout, `data/argos.db`; no instalado, `%LOCALAPPDATA%\Argos\data\argos.db`. A CLI usa a mesma API e o mesmo arquivo da interface.
 
 ## Instalar e rodar
 
@@ -29,6 +29,23 @@ node bin/argos.mjs status
 node cli/argos.mjs status
 ```
 
+### Instalação empacotada (Windows)
+
+A release publica `Argos-Setup-x64.exe` e `Argos-Windows-x64.zip`.
+
+- O instalador não pede admin: instala em `%LOCALAPPDATA%\Argos`, adiciona `%LOCALAPPDATA%\Argos\bin` ao Path do usuário e cria `argos` e `argos-server`.
+- O ZIP portátil inclui `argos.cmd` e `argos-server.cmd`; extraia em uma pasta com permissão de escrita.
+- Depois de instalar, abra um terminal novo e rode `argos setup` uma vez para baixar o Firefox do Playwright.
+
+```powershell
+argos setup
+argos serve
+# em outro terminal
+argos open
+```
+
+O detalhamento do instalador, build e publicação está em [docs/RELEASING.md](docs/RELEASING.md).
+
 ## Opções globais
 
 | Opção | Uso |
@@ -46,6 +63,7 @@ node cli/argos.mjs status
 Variáveis de ambiente:
 
 - `ARGOS_API_URL` — mesma função de `--api`.
+- `ARGOS_DATA_DIR` — pasta de dados do servidor/receptor; o padrão é `data/` no checkout e `%LOCALAPPDATA%\Argos\data` no pacote instalado.
 - `NO_COLOR` — desliga cores, como em outras CLIs.
 
 A precedência é `--api` > `ARGOS_API_URL` > `http://127.0.0.1:8787`.
@@ -81,9 +99,12 @@ argos status
 argos doctor
 argos commands
 argos commands --json
+argos serve
+argos setup
+argos open
 ```
 
-`status` mostra sessão, tamanho do arquivo, favoritos, alertas, radar, regras, casos, varreduras e webhooks. `doctor` separa o que é obrigatório (API, sessão e arquivo) do que é opcional (receptor local e webhooks ativos).
+`status` mostra sessão, tamanho do arquivo, favoritos, alertas, radar, regras, casos, varreduras e webhooks. `doctor` separa o que é obrigatório (API, sessão e arquivo) do que é opcional (receptor local e webhooks ativos). `serve` inicia a API/interface em primeiro plano; `setup` instala o Firefox do Playwright; `open` abre o painel.
 
 ### Sessão do Instagram
 
@@ -358,9 +379,10 @@ argos webhooks disable OpenCode
 argos webhooks enable OpenCode
 argos webhooks test OpenCode
 argos webhooks delete OpenCode --yes
+argos webhooks serve --port 8790
 ```
 
-Eventos: `started`, `error`, `finished`, `radar`. O receptor local (`npm run webhooks`) escuta em `127.0.0.1:8790` e grava os resumos em `data/agent-inbox`.
+Eventos: `started`, `error`, `finished`, `radar`. O receptor local pode ser iniciado com `argos webhooks serve` (ou `npm run webhooks` no checkout); ele escuta em `127.0.0.1:8790` e grava os resumos em `data/agent-inbox` (ou `ARGOS_DATA_DIR/agent-inbox`).
 
 ### Backup
 
@@ -406,7 +428,7 @@ argos scan @perfil --json | jq '.change'
 
 ## Segurança e dados
 
-- A CLI nunca reseta `data/argos.db`, `data/session.json` ou `data/playwright-profile`.
+- A CLI nunca reseta `data/argos.db`, `data/session.json` ou `data/playwright-profile` (nem os equivalentes em `ARGOS_DATA_DIR`).
 - Comandos destrutivos exigem `--yes`: remover perfil, remover alerta, remover radar, excluir regra/caso/varredura/webhook e restaurar backup.
 - Prefira `profiles archive` a `profiles remove`.
 - Verificações são caras e o Instagram limita leituras. Não rode `scan` em loop; respeite `409 scan_busy` e os intervalos das varreduras.

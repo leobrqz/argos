@@ -1,4 +1,7 @@
+import path from 'node:path'
 import { CliError, waitForRun } from '../lib/client.mjs'
+import { PACKAGE_ROOT } from '../lib/package.mjs'
+import { runForeground } from '../lib/process.mjs'
 import { booleanFlag, listFlag, numberFlag, requireArg, stringFlag } from '../lib/args.mjs'
 import { formatDateTime, formatNumber, heading, keyValue, table } from '../lib/format.mjs'
 import { findMatch, readJsonFile, requireMatch } from './automation.mjs'
@@ -380,6 +383,13 @@ export const scheduleCommands = {
 
   async webhooks(ctx) {
     const sub = ctx.positionals[1] ?? 'list'
+    if (sub === 'serve') {
+      const script = path.join(PACKAGE_ROOT, 'scripts', 'agent-webhook-receiver.mjs')
+      const port = numberFlag(ctx.flags, 'port', 8790)
+      if (!ctx.json && !ctx.quiet) process.stdout.write(`Iniciando o receptor de webhooks em http://127.0.0.1:${port} …\n`)
+      await runForeground(script, [], { ARGOS_WEBHOOK_PORT: String(port) })
+      return
+    }
     if (sub === 'list' || sub === 'ls') {
       const result = await ctx.client.get('/api/webhooks')
       if (ctx.json) { ctx.emit(result, ''); return }

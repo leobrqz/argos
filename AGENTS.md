@@ -10,12 +10,13 @@ Argos é um painel local para acompanhar seguidores/seguindo de perfis do Instag
 - **Interface (dev)**: `http://localhost:5173` (Vite com proxy `/api` → 8787).
 - **Interface (produção local)**: `http://127.0.0.1:8787` após `npm run build`.
 - **Fonte da verdade**: `data/argos.db` (SQLite). Não existe nuvem nem sincronização.
+- **Pasta de dados**: `data/` por padrão; `ARGOS_DATA_DIR` sobrescreve (o pacote instalado usa `%LOCALAPPDATA%\Argos\data`).
 - **Sessão manual opcional**: `data/session.json`; navegador de varredura: `data/playwright-profile`.
 - As verificações usam o Firefox do usuário via Playwright. São **somente leitura**: o Argos não publica, não segue, não envia mensagens.
 
 ## Regras invioláveis
 
-1. **Nunca apague, resete ou recrie** `data/argos.db`, `data/session.json`, `data/playwright-profile` nem as chaves de `localStorage` do app. O histórico e o layout do grafo são trabalho do usuário.
+1. **Nunca apague, resete ou recrie** `data/argos.db`, `data/session.json`, `data/playwright-profile` (ou os equivalentes em `ARGOS_DATA_DIR`) nem as chaves de `localStorage` do app. O histórico e o layout do grafo são trabalho do usuário.
 2. Prefira **arquivar** (`PUT /api/archived/:handle`) a excluir. `DELETE /api/archive/accounts/:handle` apaga a conta e todas as verificações dela — só use com pedido explícito.
 3. **Não suba servidor em background** se o usuário já roda `npm run dev`. Verifique antes: `curl http://127.0.0.1:8787/api/health`.
 4. Verificações são caras e o Instagram limita leituras frequentes. Não dispare scans em loop; respeite 409 e intervalos.
@@ -28,11 +29,14 @@ Argos é um painel local para acompanhar seguidores/seguindo de perfis do Instag
 npm run dev        # API (8787) + UI (5173) + receptor de webhooks (8790)
 npm run dev:api    # só a API
 npm run dev:web    # só o Vite
-npm test           # vitest (72 testes)
+npm test           # vitest (79 testes)
 npm run build      # tsc + vite build
 npm start          # API servindo dist/ em 8787
 npm run webhooks   # receptor local de webhooks em 127.0.0.1:8790
 npm run argos -- status   # CLI (ou npm link e depois argos status)
+npm run release:validate  # confere versão, Node e csc
+npm run release:build     # testes + build + ZIP + instalador + smoke
+npm run release:publish   # cria e envia a tag (GitHub Actions publica)
 ARGOS_HEADLESS=0 npm run dev   # scan com navegador visível
 ```
 
@@ -184,11 +188,26 @@ Erros seguem `{ error: { code, message } }`. Handles são normalizados (minúscu
 - Comando global: `npm run argos -- <args>` ou `npm link` e `argos <args>`.
 - Opções: `--api <url>`, `--json`, `--quiet`, `--no-color`, `--color`, `--timeout`, `--debug`, `--yes`.
 - O `scan` acompanha o job, salva o snapshot via `POST /api/archive/snapshots` e mostra o diff; `--no-save` e `--no-wait` controlam isso, e `scan status|wait <jobId>` retoma um job.
-- Comandos de dados: `status`, `doctor`, `connection`, `profiles`, `history`, `activity`, `compare`, `insights`, `coverage`, `graph`, `dossier`, `notes`, `search`, `identities`, `digest`, `backup`, `api`, `open`.
+- Comandos de dados: `status`, `doctor`, `connection`, `profiles`, `history`, `activity`, `compare`, `insights`, `coverage`, `graph`, `dossier`, `notes`, `search`, `identities`, `digest`, `backup`, `api`, `open`, `serve`, `setup`.
 - Automação: `alerts`, `radar`, `rules` (create/edit/enable/disable/preview/runs/delete) e `cases` (itens, relatório e linha do tempo).
-- Agendamentos: `sweeps` (create/edit/run/runs/run-show/cancel) e `webhooks` (create/edit/test).
+- Agendamentos: `sweeps` (create/edit/run/runs/run-show/cancel) e `webhooks` (create/edit/test; `webhooks serve` para o receptor local).
 - Comandos destrutivos exigem `--yes`; erros com `--json` saem como `{ error: { code, message, status } }`.
 - Regras de casos/varreduras aceitam `--file <json>`; a referência completa está em `CLI.md`.
+
+## Releases e instalador
+
+O Argos publica um pacote Windows x64 com servidor, interface, CLI e runtime Node próprio. A versão estável de `package.json` é a fonte da verdade e a tag é `vMAJOR.MINOR.PATCH`.
+
+- `npm run release:validate` confere versão, Node x64 e `csc.exe` do .NET Framework.
+- `npm run release:build` roda testes/build, staging de produção, ZIP portátil, `Argos-Setup-x64.exe`, manifesto, checksums e smoke do pacote.
+- `npm run release:publish` exige `main` limpo/sincronizado, cria a tag anotada e envia para o origin; o workflow `.github/workflows/release.yml` constrói e publica no GitHub.
+- Artefatos: `Argos-Windows-x64.zip`, `Argos-Setup-x64.exe`, `argos-release.json` e `SHA256SUMS.txt`.
+- O instalador não usa admin: extrai em `%LOCALAPPDATA%\Argos`, preserva `data\`, cria `argos`/`argos-server` e registra `bin` no Path do usuário de forma idempotente. O teste de release usa `ARGOS_INSTALL_DIR`, `ARGOS_SETUP_TEST=1` e `ARGOS_SETUP_PATH_FILE`; **nunca** altere o Path real em teste.
+- `ARGOS_DATA_DIR` separa os dados do código instalado; o wrapper só define o padrão se a variável não existir. Nunca inclua `data/`, `session.json`, `playwright-profile`, `node_modules` de desenvolvimento, `.git` ou segredos nos artefatos.
+- `argos setup` instala o Firefox do Playwright; `argos serve` inicia API/interface; `argos webhooks serve` inicia o receptor.
+- O instalador não é assinado com Authenticode; o SHA-256 e o checksum da release são a referência de integridade.
+- Build exige Windows x64, Node 24 x64, PowerShell 5.1+ e `csc.exe`; não há Android/APK/keystore.
+- O procedimento completo, checklist e publicação estão em `docs/RELEASING.md`. Não publique release nem mova tag sem pedido explícito; tags e releases publicadas são imutáveis.
 
 ## Interface
 
@@ -215,4 +234,4 @@ Chaves de `localStorage` (preserve): `argos.activeHandle`, `argos.graph.freeMode
 
 ## Antes de concluir uma mudança
 
-Rode `npm test` e `npm run build`. Não deixe servidor rodando nem processos Playwright órfãos. Se alterar comportamento documentado, atualize `README.md`, `GRAPH.md`, `PRODUCT.md` e `DESIGN.md` conforme o caso.
+Rode `npm test` e `npm run build`. Não deixe servidor rodando nem processos Playwright órfãos. Se alterar comportamento documentado, atualize `README.md`, `GRAPH.md`, `PRODUCT.md` e `DESIGN.md` conforme o caso. Mudanças em scripts de release ou no instalador também exigem `npm run release:validate` e, quando possível, `npm run release:smoke` com artefatos locais.

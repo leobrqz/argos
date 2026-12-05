@@ -19,6 +19,10 @@
     "setup": "playwright install firefox",
     "webhooks": "node scripts/agent-webhook-receiver.mjs",
     "argos": "node cli/argos.mjs",
+    "release:validate": "node scripts/build-release.mjs --validate-only",
+    "release:build": "node scripts/build-release.mjs",
+    "release:smoke": "node scripts/test-release-package.mjs",
+    "release:publish": "node scripts/publish-release.mjs",
     "test": "vitest run"
   },
   "dependencies": {

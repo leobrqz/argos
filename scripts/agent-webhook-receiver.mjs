@@ -1,10 +1,11 @@
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
+import { DATA_DIR } from '../server/paths.mjs'
 
 const PORT = Number(process.env.ARGOS_WEBHOOK_PORT) || 8790
 const HOST = process.env.ARGOS_WEBHOOK_HOST || '127.0.0.1'
-const ROOT = path.resolve(process.cwd(), 'data', 'agent-inbox')
+const ROOT = path.join(DATA_DIR, 'agent-inbox')
 const MAX_BODY = 1024 * 1024
 
 function stamp() {

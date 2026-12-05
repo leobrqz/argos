@@ -23,6 +23,26 @@ npm start
 
 A interface fica em `http://127.0.0.1:8787`. Para acompanhar a verificação com o navegador visível, rode `ARGOS_HEADLESS=0 npm start` ou `ARGOS_HEADLESS=0 npm run dev`.
 
+## Instalar no Windows
+
+Baixe o instalador da [release mais recente](https://github.com/leobrqz/argos/releases/latest/download/Argos-Setup-x64.exe) e execute. Ele não pede admin:
+
+- instala em `%LOCALAPPDATA%\Argos`;
+- adiciona `%LOCALAPPDATA%\Argos\bin` ao Path do usuário;
+- cria os comandos `argos` e `argos-server`;
+- mantém os dados em `%LOCALAPPDATA%\Argos\data`, preservados em upgrades.
+
+Depois, em um terminal novo:
+
+```powershell
+argos setup   # baixa o Firefox usado pelo Playwright
+argos serve   # inicia a API e a interface
+# em outro terminal
+argos open
+```
+
+Também existe `Argos-Windows-x64.zip` portátil. O instalador é gerado localmente e pelas releases do GitHub; o processo completo está em [docs/RELEASING.md](docs/RELEASING.md).
+
 Verificações automatizadas:
 
 ```bash
@@ -41,9 +61,11 @@ npm run argos -- rules list --runs
 npm run argos -- cases report "Caso principal"
 npm run argos -- sweeps run Rotina --wait
 npm run argos -- backup export --out backup.json
+npm run argos -- serve
+npm run argos -- setup
 ```
 
-Para usar o comando `argos` direto no terminal, rode `npm link` uma vez. Todas as opções, comandos, payloads de regras/casos/varreduras e exemplos de `--json` estão em [CLI.md](CLI.md).
+Para usar o comando `argos` direto no terminal, rode `npm link` uma vez. Todas as opções, comandos, payloads de regras/casos/varreduras, instalação empacotada e exemplos de `--json` estão em [CLI.md](CLI.md).
 
 A CLI não abre outro banco nem substitui a interface: o `scan` salva o snapshot no mesmo `data/argos.db` e os comandos destrutivos exigem `--yes`.
 
@@ -157,7 +179,7 @@ O botão de arquivar no card de um perfil remove aquele perfil da lista ativa, d
 
 ## Dados e backups
 
-Perfis, verificações e listas ficam em `data/argos.db`, um banco SQLite local. Reiniciar o servidor, trocar a porta da interface ou fechar o navegador não apaga o histórico. Varreduras agendadas, webhooks e as últimas execuções também ficam no banco.
+Perfis, verificações e listas ficam em `data/argos.db` (ou `ARGOS_DATA_DIR/argos.db`; no pacote instalado, `%LOCALAPPDATA%\Argos\data\argos.db`), um banco SQLite local. Reiniciar o servidor, trocar a porta da interface ou fechar o navegador não apaga o histórico. Varreduras agendadas, webhooks e as últimas execuções também ficam no banco.
 
 Use **Dados e backup → Baixar backup** para guardar uma cópia JSON. **Restaurar um backup** adiciona as verificações ao histórico atual sem substituir os dados existentes. Notas, nível/motivo dos alertas, varreduras, webhooks, regras, casos, radar e trocas de @ também entram no backup.
 

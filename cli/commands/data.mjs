@@ -2,6 +2,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { CliError, waitForScan } from '../lib/client.mjs'
+import { PACKAGE_ROOT } from '../lib/package.mjs'
+import { runForeground } from '../lib/process.mjs'
 import { booleanFlag, listFlag, numberFlag, parseDurationDays, parseSince, requireArg, splitHandles, stringFlag } from '../lib/args.mjs'
 import { formatDateTime, formatNumber, heading, keyValue, table, truncate } from '../lib/format.mjs'
 
@@ -680,6 +682,22 @@ export const dataCommands = {
     else if (ctx.flags.body) body = JSON.parse(String(ctx.flags.body))
     const result = await ctx.client.request(method, apiPath, body, { timeout: numberFlag(ctx.flags, 'timeout', 60000) })
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+  },
+
+  async serve(ctx) {
+    const entry = path.join(PACKAGE_ROOT, 'server', 'index.mjs')
+    const port = numberFlag(ctx.flags, 'port', 0)
+    if (!ctx.json && !ctx.quiet) process.stdout.write(`Iniciando o Argos em http://127.0.0.1:${port || process.env.PORT || 8787} …\n`)
+    await runForeground(entry, [], port ? { PORT: String(port) } : {})
+  },
+
+  async setup(ctx) {
+    const cli = path.join(PACKAGE_ROOT, 'node_modules', 'playwright', 'cli.js')
+    if (!fs.existsSync(cli)) {
+      throw new CliError('Playwright não encontrado no pacote. Rode npm install neste checkout.', { code: 'missing_package_file' })
+    }
+    if (!ctx.json && !ctx.quiet) process.stdout.write('Instalando o Firefox usado pelo Playwright…\n')
+    await runForeground(cli, ['install', 'firefox'])
   },
 
   async open(ctx) {

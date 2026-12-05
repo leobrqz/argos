@@ -11,8 +11,9 @@ import { computeRadarPresence, diffRadarState } from './radar-core.mjs'
 import { eventKey, matchesRule, normalizeRuleInput } from './rules-core.mjs'
 import { buildInsights } from './insights-core.mjs'
 import { recommendCoverage } from './coverage-core.mjs'
+import { DATA_DIR } from './paths.mjs'
 
-export const DEFAULT_DB_FILE = path.join(process.cwd(), 'data', 'argos.db')
+export const DEFAULT_DB_FILE = path.join(DATA_DIR, 'argos.db')
 export const BACKUP_FORMAT = 'argos-local-backup'
 const LEGACY_BACKUP_FORMAT = 'fio-local-backup'
 

@@ -9,8 +9,9 @@ import {
   normalizeUsername,
   sleep,
 } from './scan-core.mjs'
+import { DATA_DIR } from './paths.mjs'
 
-const PROFILE_DIR = path.join(process.cwd(), 'data', 'playwright-profile')
+const PROFILE_DIR = path.join(DATA_DIR, 'playwright-profile')
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:159.0) Gecko/20100101 Firefox/159.0'
 const APP_ID = '936619743392459'
 

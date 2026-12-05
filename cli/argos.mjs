@@ -31,7 +31,7 @@ const KNOWN_FLAGS = new Set([
   'relation', 'alerted-only', 'webhook', 'text', 'tags', 'note', 'enabled', 'disabled',
   'name', 'url', 'event', 'events', 'item', 'time', 'weekday', 'weekdays', 'clear-items',
   'runs', 'wait', 'at', 'cookie', 'sessionid', 'csrf', 'csrf-token', 'communities',
-  'required', 'headless',
+  'required', 'headless', 'port',
 ])
 
 const COMMANDS = {
@@ -184,6 +184,22 @@ const COMMANDS = {
     usage: 'argos open [--url http://127.0.0.1:8787]',
     run: dataCommands.open,
   },
+  serve: {
+    summary: 'Inicia a API e a interface local em primeiro plano',
+    usage: 'argos serve [--port 8787]',
+    details: [
+      'Usa o Node e o código deste pacote. Em uma instalação empacotada,',
+      'os dados ficam em %LOCALAPPDATA%\\Argos\\data.',
+      'Para o painel, abra outro terminal e rode argos open.',
+    ],
+    run: dataCommands.serve,
+  },
+  setup: {
+    summary: 'Instala o Firefox usado pelo Playwright',
+    usage: 'argos setup',
+    details: ['Baixa o navegador para o cache do Playwright; rode uma vez após instalar o Argos.'],
+    run: dataCommands.setup,
+  },
   alerts: {
     summary: 'Perfis sinalizados com nível e motivo',
     usage: 'argos alerts <list|show|add|remove>',
@@ -307,6 +323,7 @@ const COMMANDS = {
     subcommands: {
       list: 'Lista webhooks e a última entrega',
       show: 'Mostra um webhook (id, prefixo ou nome)',
+      serve: 'Inicia o receptor local em 127.0.0.1:8790 (--port)',
       create: 'Cria um webhook (--name, --url, --event, --disabled)',
       edit: 'Edita preservando o que não foi passado',
       enable: 'Ativa',
@@ -340,7 +357,7 @@ const GROUPS = [
   ['Dados', ['status', 'doctor', 'connection', 'scan', 'profiles', 'history', 'activity', 'compare', 'insights', 'coverage', 'graph', 'dossier', 'notes', 'search', 'identities', 'digest']],
   ['Automação', ['alerts', 'radar', 'rules', 'cases']],
   ['Agendamentos', ['sweeps', 'webhooks']],
-  ['Sistema', ['backup', 'api', 'open', 'commands']],
+  ['Sistema', ['backup', 'api', 'open', 'serve', 'setup', 'commands']],
 ]
 
 function colorize(color, text) {

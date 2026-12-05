@@ -4,7 +4,7 @@
 
 <h1 align="center">Argos</h1>
 
-<p align="center">Local-first Instagram follower and following history for Windows, with a relationship graph, change feed and command-line interface.</p>
+<p align="center">A local-first OSINT workspace for Instagram follower and following history, relationship graphs and investigations.</p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-3C9827" alt="MIT license"></a>
@@ -15,7 +15,7 @@
 
 ## What it does
 
-Argos reads the followers and following lists of Instagram profiles using the session already open in your Firefox, stores every verification in a local SQLite archive, and shows exactly what changed between scans.
+Argos is a local-first OSINT workspace for mapping public Instagram audiences. It reads followers and following lists using the session already open in your Firefox, stores every verification in a local SQLite archive, and shows exactly what changed between scans.
 
 - Track multiple profiles, favorites and archived profiles.
 - See additions, removals and mutual changes in a global activity feed.
@@ -26,6 +26,8 @@ Argos reads the followers and following lists of Instagram profiles using the se
 - Automate alerts, notes and webhooks with local rules.
 - Schedule local sweeps and inspect per-profile diffs after each run.
 - Operate everything from the bundled `argos` CLI, including JSON output for agents.
+
+Use it for OSINT research, audience mapping, brand/community analysis and personal archive review — only with profiles and data you are authorized to inspect.
 
 Everything stays on the machine. There is no cloud account, no remote database and no synchronization service. The scanner is read-only: it never follows, likes, publishes or sends messages.
 

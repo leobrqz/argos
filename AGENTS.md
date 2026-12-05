@@ -236,4 +236,4 @@ Chaves de `localStorage` (preserve): `argos.activeHandle`, `argos.graph.freeMode
 
 ## Antes de concluir uma mudança
 
-Rode `npm test` e `npm run build`. Não deixe servidor rodando nem processos Playwright órfãos. Se alterar comportamento documentado, atualize `README.md`, `GRAPH.md`, `PRODUCT.md` e `DESIGN.md` conforme o caso. Mudanças em scripts de release ou no instalador também exigem `npm run release:validate` e, quando possível, `npm run release:smoke` com artefatos locais.
+Rode `npm test` e `npm run build`. Não deixe servidor rodando nem processos Playwright órfãos. Se alterar comportamento documentado, atualize `README.md`, `CLI.md` e `docs/RELEASING.md` conforme o caso. Mudanças em scripts de release ou no instalador também exigem `npm run release:validate` e, quando possível, `npm run release:smoke` com artefatos locais.

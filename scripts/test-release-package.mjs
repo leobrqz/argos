@@ -3,7 +3,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
-import { CHECKSUMS_NAME, DIST_DIR, INSTALLER_NAME, MANIFEST_NAME, PORTABLE_NAME, formatBytes, readChecksums, readJson } from './release-common.mjs'
+import { CHECKSUMS_NAME, DIST_DIR, INSTALLER_NAME, MANIFEST_NAME, PORTABLE_NAME, formatBytes, readChecksums, readJson, unzipArchive } from './release-common.mjs'
 
 const args = process.argv.slice(2)
 const releaseIndex = args.indexOf('--release-dir')
@@ -34,19 +34,6 @@ function runBatch(file, batchArgs = [], options = {}) {
 
 function requireFile(file) {
   if (!fs.existsSync(file)) fail(`Arquivo ausente: ${file}`)
-}
-
-function expand(zipPath, destination) {
-  fs.mkdirSync(destination, { recursive: true })
-  const result = runCommand('powershell.exe', [
-    '-NoProfile',
-    '-NonInteractive',
-    '-ExecutionPolicy',
-    'Bypass',
-    '-Command',
-    'Expand-Archive -LiteralPath $env:ARGOS_ZIP -DestinationPath $env:ARGOS_DEST -Force',
-  ], { env: { ...process.env, ARGOS_ZIP: zipPath, ARGOS_DEST: destination } })
-  if (result.status !== 0) fail('Não consegui extrair o ZIP portátil.', result.stderr || result.stdout)
 }
 
 function freePort() {
@@ -96,7 +83,7 @@ async function main() {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'argos-release-smoke-'))
   try {
     const portable = path.join(temp, 'portable app')
-    expand(portablePath, portable)
+    unzipArchive(portablePath, portable)
     for (const file of ['argos.cmd', 'argos-server.cmd', 'app/cli/argos.mjs', 'app/server/index.mjs', 'app/runtime/node.exe', 'app/node_modules/playwright/cli.js']) {
       requireFile(path.join(portable, ...file.split('/')))
     }

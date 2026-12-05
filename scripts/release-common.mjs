@@ -125,6 +125,12 @@ export function zipDirectory(sourceDir, targetZip) {
 }
 
 export function unzipArchive(zipPath, destination) {
+  fs.mkdirSync(destination, { recursive: true })
+  const windowsTar = path.join(process.env.WINDIR || 'C:\\Windows', 'System32', 'tar.exe')
+  if (fs.existsSync(windowsTar)) {
+    run(windowsTar, ['-x', '-f', zipPath, '-C', destination])
+    return
+  }
   runPowerShell('Expand-Archive -LiteralPath $env:ARGOS_ZIP_SOURCE -DestinationPath $env:ARGOS_ZIP_DEST -Force', {
     ARGOS_ZIP_SOURCE: zipPath,
     ARGOS_ZIP_DEST: destination,

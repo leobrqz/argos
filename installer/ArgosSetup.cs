@@ -99,15 +99,16 @@ internal static class ArgosSetup
         catch (Exception ex)
         {
             if (logPath != null) Log(logPath, "ERROR " + ex);
+            string hint = ex is IOException ? Environment.NewLine + Environment.NewLine + "Feche o Argos (argos serve) antes de atualizar." : "";
             if (!silent)
             {
-                MessageBox.Show("Não foi possível instalar o Argos." + Environment.NewLine + Environment.NewLine + ex.Message +
+                MessageBox.Show("Não foi possível instalar o Argos." + Environment.NewLine + Environment.NewLine + ex.Message + hint +
                     (logPath == null ? "" : Environment.NewLine + Environment.NewLine + "Log: " + logPath),
                     "Argos", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             else
             {
-                Console.Error.WriteLine(ex.ToString());
+                Console.Error.WriteLine(ex.ToString() + hint);
             }
             return 1;
         }

@@ -97,7 +97,7 @@ jobs:
           }
 
           gh release upload $tag @assets --clobber
-          if ($LASTEXITCODE -ne 0) { throw "Não consegui enviar os ativos para $tag; o rascunho continua publicado apenas como draft." }
+          if ($LASTEXITCODE -ne 0) { throw "Não consegui enviar os ativos para $tag; o rascunho permanece como draft." }
 
           gh release edit $tag --draft=false --latest
           if ($LASTEXITCODE -ne 0) { throw "Não consegui publicar a release $tag." }

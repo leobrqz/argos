@@ -108,11 +108,17 @@ async function main() {
     })
     if (install.status !== 0) fail('O instalador falhou.', install.stderr || install.stdout || `exit ${install.status}`)
     const binDir = path.join(installDir, 'bin')
-    const firstPath = fs.readFileSync(pathFile, 'utf8')
-    if (!firstPath.toLowerCase().includes(binDir.toLowerCase())) fail('O instalador não adicionou bin ao Path de teste.')
+    const firstPath = fs.readFileSync(pathFile, 'utf8').trim()
+    const canonical = (value) => {
+      try { return fs.realpathSync.native(value).toLowerCase() } catch { return path.resolve(value).toLowerCase() }
+    }
+    const entries = firstPath.split(';').map((entry) => entry.trim()).filter(Boolean)
+    if (!entries.some((entry) => canonical(entry) === canonical(binDir))) {
+      fail('O instalador não adicionou bin ao Path de teste.', JSON.stringify({ firstPath, binDir, installer: install.stdout || install.stderr }))
+    }
     const installAgain = spawnSync(installerPath, ['--silent'], { encoding: 'utf8', windowsHide: true, env: installEnv })
     if (installAgain.status !== 0) fail('A segunda instalação falhou.', installAgain.stderr || installAgain.stdout)
-    const secondPath = fs.readFileSync(pathFile, 'utf8')
+    const secondPath = fs.readFileSync(pathFile, 'utf8').trim()
     if (secondPath !== firstPath) fail('O instalador duplicou a entrada no Path.')
     for (const file of ['app/cli/argos.mjs', 'app/server/index.mjs', 'app/runtime/node.exe', 'bin/argos.cmd', 'bin/argos-server.cmd', 'uninstall.ps1']) {
       requireFile(path.join(installDir, ...file.split('/')))

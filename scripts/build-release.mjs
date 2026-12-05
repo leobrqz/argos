@@ -108,9 +108,10 @@ async function build() {
     })
     fs.mkdirSync(path.join(appRoot, 'scripts'), { recursive: true })
     fs.copyFileSync(path.join(ROOT, 'scripts', 'agent-webhook-receiver.mjs'), path.join(appRoot, 'scripts', 'agent-webhook-receiver.mjs'))
-    for (const file of ['package.json', 'CLI.md', 'README.md']) {
+    for (const file of ['package.json', 'CLI.md', 'README.md', 'LICENSE']) {
       fs.copyFileSync(path.join(ROOT, file), path.join(appRoot, file))
     }
+    fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(portableRoot, 'LICENSE'))
     fs.copyFileSync(path.join(ROOT, 'installer', 'uninstall.ps1'), path.join(portableRoot, 'uninstall.ps1'))
 
     const npmStage = path.join(staging, 'npm')

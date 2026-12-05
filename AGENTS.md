@@ -11,6 +11,7 @@ Argos é um painel local para acompanhar seguidores/seguindo de perfis do Instag
 - **Interface (produção local)**: `http://127.0.0.1:8787` após `npm run build`.
 - **Fonte da verdade**: `data/argos.db` (SQLite). Não existe nuvem nem sincronização.
 - **Pasta de dados**: `data/` por padrão; `ARGOS_DATA_DIR` sobrescreve (o pacote instalado usa `%LOCALAPPDATA%\Argos\data`).
+- **Licença**: MIT; mantenha o aviso de copyright ao reutilizar o código (veja `LICENSE`).
 - **Sessão manual opcional**: `data/session.json`; navegador de varredura: `data/playwright-profile`.
 - As verificações usam o Firefox do usuário via Playwright. São **somente leitura**: o Argos não publica, não segue, não envia mensagens.
 

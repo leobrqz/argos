@@ -75,9 +75,11 @@ O staging fica em `%TEMP%\argos-release-*` e é removido no fim. Os artefatos fi
 
 O smoke usa `ARGOS_INSTALL_DIR`, `ARGOS_SETUP_TEST=1` e `ARGOS_SETUP_PATH_FILE`; ele **não altera o Path real** nem os dados do usuário.
 
-## Publicar
+## Publicar (local)
 
-O caminho normal é uma tag. O GitHub Actions no workflow **Release** constrói, testa e publica os artefatos no Windows:
+Não existe GitHub Actions nem job remoto de build. O publish roda na sua máquina e usa o GitHub apenas para hospedar a release.
+
+Pré-requisito: GitHub CLI autenticado (`gh auth status`).
 
 ```powershell
 # 1. edite package.json (ex.: 1.1.0), teste e envie
@@ -87,28 +89,40 @@ git add -A
 git commit -m "Prepara release 1.1.0"
 git push origin main
 
-# 2. crie e envie a tag
+# 2. gere e valide os artefatos locais
+npm run release:build
+
+# 3. crie a tag, o draft, envie os ativos e publique
 npm run release:publish
-# ou: git tag -a v1.1.0 -m "Argos v1.1.0"; git push origin v1.1.0
 ```
 
-`release:publish` exige árvore limpa, branch `main` e `HEAD` igual a `origin/main`. Use `npm run release:publish -- --dry-run` para conferir sem criar tag.
+Notas de release podem vir de um arquivo **fora do repositório**; sem arquivo, o `gh` gera as notas pelos commits:
 
-O workflow:
+```powershell
+npm run release:publish -- --notes-file 'C:\release-notes\argos-1.1.0.md'
+```
 
-- valida que `v<versão>` é igual a `package.json`;
-- roda `npm ci`, `npm test`, `npm run build` e `node scripts/build-release.mjs --skip-checks`;
-- sobe os artefatos como artifact do workflow;
-- cria ou retoma um **draft**, envia os quatro ativos e publica com `--latest`.
+`release:publish`:
 
-Se o workflow falhar depois do draft, rode de novo: o draft é retomado. Depois de publicado, a release é imutável; não reutilize a tag. Se a tag já existir e o workflow tiver falhado, use **Actions → Release → Re-run** em vez de mover a tag.
+- exige árvore limpa, branch `main`, `HEAD` igual a `origin/main` e artefatos locais da mesma versão;
+- confere os SHA-256 do manifesto/checksums;
+- cria a tag anotada `v<versão>` e envia para o origin;
+- cria ou retoma um **draft**, envia os quatro ativos e publica com `--latest`;
+- baixa/valida a release publicada e confere os nomes dos ativos.
 
-`workflow_dispatch` (Actions → Release → Run workflow) só gera artifact para inspeção; não publica release.
+Use `--dry-run` para conferir tudo sem criar tag nem release:
+
+```powershell
+npm run release:publish -- --dry-run
+```
+
+Se uma publicação falhar depois do draft, rode o comando de novo: o draft é retomado. Depois de publicada, a release é imutável; não reutilize a tag.
 
 ## Checklist antes de publicar
 
 - [ ] `npm test` e `npm run build` passaram.
 - [ ] `npm run release:build` gerou os quatro artefatos e o smoke passou.
+- [ ] `gh auth status` está autenticado.
 - [ ] `SHA256SUMS.txt` confere com os arquivos baixados.
 - [ ] O ZIP não contém `data/`, `session.json`, `playwright-profile`, `node_modules` de desenvolvimento, `.git` ou segredos.
 - [ ] O instalador foi testado em uma pasta temporária e não adicionou duplicata ao Path.

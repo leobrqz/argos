@@ -36,7 +36,7 @@ npm run webhooks   # receptor local de webhooks em 127.0.0.1:8790
 npm run argos -- status   # CLI (ou npm link e depois argos status)
 npm run release:validate  # confere versão, Node e csc
 npm run release:build     # testes + build + ZIP + instalador + smoke
-npm run release:publish   # cria e envia a tag (GitHub Actions publica)
+npm run release:publish   # cria tag + draft + ativos + publica via gh
 ARGOS_HEADLESS=0 npm run dev   # scan com navegador visível
 ```
 
@@ -200,14 +200,15 @@ O Argos publica um pacote Windows x64 com servidor, interface, CLI e runtime Nod
 
 - `npm run release:validate` confere versão, Node x64 e `csc.exe` do .NET Framework.
 - `npm run release:build` roda testes/build, staging de produção, ZIP portátil, `Argos-Setup-x64.exe`, manifesto, checksums e smoke do pacote.
-- `npm run release:publish` exige `main` limpo/sincronizado, cria a tag anotada e envia para o origin; o workflow `.github/workflows/release.yml` constrói e publica no GitHub.
+- `npm run release:publish` roda localmente: exige `main` limpo/sincronizado, valida os artefatos/checksums, cria a tag anotada, envia para o origin e cria/publica a release via `gh` autenticado.
 - Artefatos: `Argos-Windows-x64.zip`, `Argos-Setup-x64.exe`, `argos-release.json` e `SHA256SUMS.txt`.
 - O instalador não usa admin: extrai em `%LOCALAPPDATA%\Argos`, preserva `data\`, cria `argos`/`argos-server` e registra `bin` no Path do usuário de forma idempotente. O teste de release usa `ARGOS_INSTALL_DIR`, `ARGOS_SETUP_TEST=1` e `ARGOS_SETUP_PATH_FILE`; **nunca** altere o Path real em teste.
 - `ARGOS_DATA_DIR` separa os dados do código instalado; o wrapper só define o padrão se a variável não existir. Nunca inclua `data/`, `session.json`, `playwright-profile`, `node_modules` de desenvolvimento, `.git` ou segredos nos artefatos.
 - `argos setup` instala o Firefox do Playwright; `argos serve` inicia API/interface; `argos webhooks serve` inicia o receptor.
 - O instalador não é assinado com Authenticode; o SHA-256 e o checksum da release são a referência de integridade.
+- Não existe workflow GitHub Actions neste projeto. Build e publicação rodam localmente; o GitHub recebe a tag e os ativos da release.
 - Build exige Windows x64, Node 24 x64, PowerShell 5.1+ e `csc.exe`; não há Android/APK/keystore.
-- O procedimento completo, checklist e publicação estão em `docs/RELEASING.md`. Não publique release nem mova tag sem pedido explícito; tags e releases publicadas são imutáveis.
+- O procedimento completo, checklist e publicação estão em `docs/RELEASING.md`. `release:publish` exige `gh auth status`; notas podem vir de arquivo fora do repositório. Não publique release nem mova tag sem pedido explícito; tags e releases publicadas são imutáveis.
 
 ## Interface
 

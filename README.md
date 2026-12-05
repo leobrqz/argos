@@ -41,7 +41,7 @@ argos serve   # inicia a API e a interface
 argos open
 ```
 
-Também existe `Argos-Windows-x64.zip` portátil. O instalador é gerado localmente e pelas releases do GitHub; o processo completo está em [docs/RELEASING.md](docs/RELEASING.md).
+Também existe `Argos-Windows-x64.zip` portátil. O instalador é gerado localmente e publicado como release no GitHub; o processo completo está em [docs/RELEASING.md](docs/RELEASING.md).
 
 Verificações automatizadas:
 

@@ -96,8 +96,10 @@ jobs:
             throw "A release $tag já foi publicada e é imutável."
           }
 
-          gh release upload $tag @assets --clobber
-          if ($LASTEXITCODE -ne 0) { throw "Não consegui enviar os ativos para $tag; o rascunho permanece como draft." }
+          foreach ($asset in $assets) {
+            gh release upload $tag $asset --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Não consegui enviar $asset para $tag; o rascunho permanece como draft." }
+          }
 
           gh release edit $tag --draft=false --latest
           if ($LASTEXITCODE -ne 0) { throw "Não consegui publicar a release $tag." }

@@ -9,15 +9,19 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-3C9827" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/Windows-x64-0078D4?logo=windows&amp;logoColor=white" alt="Windows x64">
+  <img src="https://img.shields.io/badge/Linux-x64-FCC624?logo=linux&amp;logoColor=black" alt="Linux x64">
+  <img src="https://img.shields.io/badge/macOS-source-000000?logo=apple&amp;logoColor=white" alt="macOS from source">
   <img src="https://img.shields.io/badge/Node.js-24%2B-339933?logo=node.js&amp;logoColor=white" alt="Node.js 24 or later">
   <a href="https://github.com/leobrqz/argos/releases/latest"><img src="https://img.shields.io/badge/Download-GitHub-24292f?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Download the latest release" height="36"></a>
 </p>
 
 ## What it does
 
-Argos is a local-first OSINT workspace for mapping public Instagram audiences. It reads followers and following lists using the session already open in your Firefox or Chrome/Chromium, stores every verification in a local SQLite archive, and shows exactly what changed between scans.
+Argos is a local-first OSINT workspace for mapping public Instagram audiences. It reads followers and following lists using the Instagram session already open in Firefox or a Chrome-family browser, stores every verification in a local SQLite archive, and shows exactly what changed between scans.
 
-- Read sessions from Firefox and Chrome/Chromium, including Snap and Flatpak profiles on Linux.
+- Run live scans with Firefox or Chrome/Chromium sessions on Windows and Linux; macOS is supported from source.
+- Detect sessions from **Firefox**, **Chrome**, **Chromium**, **Edge**, **Brave**, **Vivaldi** and **Opera**, including Snap and Flatpak profiles on Linux.
+- Fall back to a manual `sessionid` when automatic detection is not possible, choosing Firefox or Chrome/Chromium for the scan.
 - Track multiple profiles, favorites and archived profiles.
 - See additions, removals and mutual changes in a global activity feed.
 - Explore a force-directed relationship graph with communities and proximity scoring.
@@ -32,7 +36,7 @@ Argos is a local-first OSINT workspace for mapping public Instagram audiences. I
 
 Use it for OSINT research, audience mapping, brand/community analysis and personal archive review — only with profiles and data you are authorized to inspect.
 
-Everything stays on the machine. There is no cloud account, no remote database and no synchronization service. The scanner is read-only: it never follows, likes, publishes or sends messages.
+The archive stays on the machine. There is no cloud account, no remote database and no synchronization service. The scanner is read-only: it never follows, likes, publishes or sends messages. Update checks only read public release metadata from GitHub.
 
 ## Get started
 
@@ -51,15 +55,25 @@ argos open
 
 The portable [`Argos-Windows-x64.zip`](https://github.com/leobrqz/argos/releases/latest/download/Argos-Windows-x64.zip) contains the same app plus `argos.cmd` and `argos-server.cmd`. Extract it to a writable directory and run the commands from there.
 
-Data is stored in `data\argos.db` inside the checkout, or in `%LOCALAPPDATA%\Argos\data\argos.db` for the installed package. Set `ARGOS_DATA_DIR` to use another directory.
+Data is stored in `data\argos.db` inside the portable folder, or in `%LOCALAPPDATA%\Argos\data\argos.db` for the installed package. Set `ARGOS_DATA_DIR` to use another directory.
 
-### Updates
+### Linux portable package
 
-Argos checks the official GitHub release after startup and every six hours. When a newer version exists, the sidebar shows **Atualizações** with the release notes; downloading and installing always require your confirmation.
+Download [`Argos-Linux-x64.tar.gz`](https://github.com/leobrqz/argos/releases/latest/download/Argos-Linux-x64.tar.gz), extract it to a writable folder and install the browsers once:
 
-The updater downloads `Argos-Windows-x64.zip` or `Argos-Linux-x64.tar.gz`, validates the size and SHA-256 from `argos-release.json`, extracts the new `app/` and replaces only that folder. `data/` (SQLite archive, manual session and Playwright profiles) is never touched. On Windows, the installed and portable packages restart the local server automatically; on Linux, the portable package does the same. Development checkouts, Docker and file mode show the release link for a manual update instead. The check only reads public release metadata; no archive data is sent to GitHub.
+```bash
+mkdir argos
+tar -xzf Argos-Linux-x64.tar.gz -C argos
+cd argos
+./argos setup          # Firefox and Chromium for Playwright
+./argos serve          # local API and web interface
+# in another terminal
+./argos open
+```
 
-**v1.2.0 is the first release with the updater.** Versions up to v1.1.0 must be updated manually once; from v1.2.0 onward, future releases can update in place. Set `ARGOS_DISABLE_UPDATE=1` to skip update checks entirely.
+Live scans use the Instagram session from Firefox or a Chrome-family browser on the machine — standard, Snap and Flatpak profiles are supported — or a manual session saved in the panel. If Playwright reports missing system libraries, run `./argos setup --with-deps` (it may ask for sudo).
+
+Data goes to `$XDG_DATA_HOME/argos/data` or `~/.local/share/argos/data`, unless `ARGOS_DATA_DIR` is set.
 
 ### From source
 
@@ -71,32 +85,47 @@ npm run setup   # downloads Firefox and Chromium used by Playwright
 npm run dev
 ```
 
-The API starts at `http://127.0.0.1:8787` and Vite serves the interface at `http://localhost:5173`.
-
-### Linux portable package
-
-Download `Argos-Linux-x64.tar.gz`, extract it to a writable folder and run `./argos setup` once to install Firefox and Chromium for Playwright. Then start the server with `./argos serve` and open the panel with `./argos open`.
-
-Live scans use the Instagram session from Firefox or Chrome/Chromium on the machine — including standard, Snap and Flatpak profiles — or a manual session saved in the panel. If Playwright reports missing system libraries, run `./argos setup --with-deps` (it may ask for sudo).
-
-See [`docs/RELEASING.md`](docs/RELEASING.md) for the package details.
+The API starts at `http://127.0.0.1:8787` and Vite serves the interface at `http://localhost:5173`. On Linux, `npm run setup` installs the browsers for the current user; use `npx playwright install --with-deps firefox chromium` if the system is missing libraries.
 
 ### Docker
 
-See [`docs/docker.md`](docs/docker.md) for the local Compose setup. It binds to host loopback and runs in file mode, with live scans disabled.
+See [`docs/docker.md`](docs/docker.md) for the local Compose setup. It binds to host loopback and runs in file mode, with live scans disabled. The container is managed by the image; use the portable packages for live scans.
 
-## Importar dados da sua exportação do Instagram
+## Sessions and browsers
 
-Na interface, abra **Dados e backup** e use **Importar exportação oficial do Instagram**. Selecione os arquivos JSON `followers.json` (ou todas as partes `followers_1.json`, `followers_2.json` etc.) e `following.json` (ou todas as partes `following_1.json`, `following_2.json` etc.) baixados na exportação da sua própria conta, informe o @ dono dos dados, confira a prévia e confirme. Selecione todas as partes de cada lista; o Argos detecta lacunas na sequência, mas o formato não permite identificar uma última parte omitida. O Argos normaliza os nomes e remove duplicados antes de salvar uma única verificação no histórico. Se a mesma importação for reenviada após uma resposta perdida, o Argos confere a origem e as listas e não cria outro registro.
+Argos reads cookies locally and never uploads them. The scan engine follows the session source:
 
-Essa importação não aceita ZIP nem arquivos de sessão. Os JSON são lidos localmente pela interface; não são enviados a serviços externos.
+- **Firefox** sessions use Playwright Firefox and the `playwright-profile` folder.
+- **Chrome, Chromium, Edge, Brave, Vivaldi and Opera** sessions use Playwright Chromium and the `playwright-profile-chrome` folder.
+- **Manual sessions** let you choose Firefox or Chrome/Chromium in the connection dialog or with `argos connection manual --browser chrome`.
+
+On Windows, Chrome cookie decryption uses DPAPI/AES-GCM. On macOS it uses the Keychain, and on Linux it uses the keyring when available or the standard Chromium fallback. When Chrome uses App-Bound Encryption, Argos copies the selected profile to a temporary folder and launches the installed Chrome so the browser can unlock the session; if that is not possible, a manual session is still available.
+
+## Updates
+
+Argos checks the official GitHub release after startup and every six hours. When a newer version exists, the sidebar shows **Atualizações** with the release notes; downloading and installing always require your confirmation.
+
+The updater downloads `Argos-Windows-x64.zip` or `Argos-Linux-x64.tar.gz`, validates the size and SHA-256 from `argos-release.json`, extracts the new `app/` and replaces only that folder. `data/` (SQLite archive, manual session and Playwright profiles) is never touched. On Windows, the installed and portable packages restart the local server automatically; on Linux, the portable package does the same. Development checkouts, Docker and file mode show the release link for a manual update instead.
+
+**v1.2.0 introduced the updater.** Versions up to v1.1.0 must be updated manually once; from v1.2.0 onward, future releases can update in place. The current release is **v1.2.1**, which adds live scans on Linux and Chrome-family session support. After upgrading to v1.2.1, run `argos setup` again to download Chromium. Set `ARGOS_DISABLE_UPDATE=1` to skip update checks entirely.
+
+## Import your Instagram export
+
+In the interface, open **Dados e backup** and choose **Importar exportação oficial do Instagram**. Select the JSON files `followers.json` (or every `followers_1.json`, `followers_2.json` part) and `following.json` (or every part), downloaded from your own account export. Enter the profile that owns the data, review the preview and confirm.
+
+Select every part of each list. Argos detects gaps in the sequence, but the format cannot reveal a missing final part. It normalizes handles, removes duplicates and saves a single verification. Re-sending the same import after a lost response does not create a duplicate.
+
+The import accepts JSON only; it does not accept ZIP files or session files. The files are read locally by the interface and are not sent to external services.
 
 ## CLI
 
-The Windows package includes the `argos` CLI. Common commands:
+The Windows and Linux packages include the `argos` CLI. Common commands:
 
 ```powershell
 argos status
+argos setup
+argos connection status
+argos connection manual --browser chrome --cookie "$SESSIONID"
 argos scan @profile
 argos activity --days 7
 argos profiles list
@@ -108,7 +137,7 @@ argos sweeps run Routine --wait
 argos backup export --out backup.json
 ```
 
-Every command supports `--json` for automation. Destructive account deletion and release operations require explicit confirmation flags. See [`CLI.md`](CLI.md) for the full command reference.
+On Linux, `argos setup --with-deps` installs the Playwright system libraries. Every command supports `--json` for automation. Destructive account deletion and release operations require explicit confirmation flags. See [`CLI.md`](CLI.md) for the full command reference.
 
 ## Build and release
 
@@ -121,22 +150,23 @@ npm run release:publish -- --dry-run
 npm run release:publish
 ```
 
-`release:build` runs the tests and build, produces `Argos-Windows-x64.zip` and `Argos-Setup-x64.exe`, generates SHA-256 checksums and runs an installer smoke test in a temporary directory. `release:publish` validates the artifacts, creates the annotated tag through the GitHub CLI and publishes the release from your machine.
+`release:build` runs the tests and build, produces `Argos-Windows-x64.zip`, `Argos-Setup-x64.exe` and `Argos-Linux-x64.tar.gz`, generates `argos-release.json` and SHA-256 checksums, and runs an installer smoke test in a temporary directory. `release:publish` validates the artifacts and checksums, creates the annotated tag through the GitHub CLI and publishes the release from your machine. There is no GitHub Actions workflow.
 
-See [`docs/RELEASING.md`](docs/RELEASING.md) for prerequisites, installer layout, data migration, checksums and troubleshooting.
+See [`docs/RELEASING.md`](docs/RELEASING.md) for prerequisites, installer layout, Linux package validation, data migration, checksums and troubleshooting.
 
 ## Repository
 
 | Path | Purpose |
 | --- | --- |
-| `server/` | Express API, SQLite archive, scans, graph, rules and scheduler |
-| `src/` | React interface, graph, activity, insights, alerts and cases |
+| `server/` | Express API, SQLite archive, Firefox/Chromium scans, graph, rules, scheduler and updater |
+| `src/` | React interface, graph, activity, insights, alerts, cases, privacy mode and update dialog |
 | `cli/` | `argos` command-line interface and tests |
 | `bin/` | CLI entrypoint exposed by `npm link` and the installer |
-| `scripts/` | Webhook receiver, release build, installer smoke and publish scripts |
+| `scripts/` | Webhook receiver, release build, Windows/Linux smoke tests and publish scripts |
 | `installer/` | Native Windows setup executable and uninstaller |
 | `public/` | App icons, manifest and static assets |
 | `docs/RELEASING.md` | Local build, installer and release procedure |
+| `docs/docker.md` | Docker Compose setup and file mode |
 | `CLI.md` | CLI reference and examples |
 | `AGENTS.md` | Repository conventions for contributors and AI agents |
 

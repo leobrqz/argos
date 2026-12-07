@@ -71,7 +71,7 @@ async function main() {
     const port = await freePort()
     server = spawn(path.join(portable, 'argos-server'), [], {
       cwd: portable,
-      env: { ...process.env, HOME: temp, XDG_DATA_HOME: path.join(temp, 'xdg'), PORT: String(port), HOST: '127.0.0.1', ARGOS_FILE_MODE: '1' },
+      env: { ...process.env, HOME: temp, XDG_DATA_HOME: path.join(temp, 'xdg'), PORT: String(port), HOST: '127.0.0.1', ARGOS_FILE_MODE: '1', ARGOS_DISABLE_UPDATE: '1' },
       stdio: 'ignore',
     })
     await waitForHealth(port, server)

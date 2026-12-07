@@ -30,7 +30,7 @@ Argos é um painel local para acompanhar seguidores/seguindo de perfis do Instag
 npm run dev        # API (8787) + UI (5173) + receptor de webhooks (8790)
 npm run dev:api    # só a API
 npm run dev:web    # só o Vite
-npm test           # vitest (93 testes)
+npm test           # vitest (119 testes)
 npm run build      # tsc + vite build
 npm start          # API servindo dist/ em 8787
 npm run webhooks   # receptor local de webhooks em 127.0.0.1:8790
@@ -84,6 +84,10 @@ Erros de job: `no_session`, `browser_missing`, `session_expired`, `rate_limited`
 | Método | Rota | Uso |
 |---|---|---|
 | GET | `/api/health` | `{ ok: true }` |
+| GET | `/api/update` | estado do atualizador (versão, progresso, modo) |
+| POST | `/api/update/check` | consulta a release oficial no GitHub |
+| POST | `/api/update/download` | baixa e verifica o pacote da plataforma |
+| POST | `/api/update/apply` | troca `app/` e reinicia o servidor |
 | GET | `/api/connection` | status da sessão |
 | POST | `/api/connection/detect` | revalida a sessão do Firefox |
 | POST | `/api/connection/manual` | salva `{ cookie/sessionId, csrfToken }` |
@@ -211,11 +215,23 @@ O Argos publica um pacote Windows x64 com servidor, interface, CLI e runtime Nod
 - Build exige Windows x64, Node 24 x64, PowerShell 5.1+ e `csc.exe`; não há Android/APK/keystore.
 - O procedimento completo, checklist e publicação estão em `docs/RELEASING.md`. `release:publish` exige `gh auth status`; notas podem vir de arquivo fora do repositório. Não publique release nem mova tag sem pedido explícito; tags e releases publicadas são imutáveis.
 
+## Atualizações
+
+- O atualizador consulta `https://api.github.com/repos/leobrqz/argos/releases/latest` 10 s após iniciar e a cada 6 h; nunca instala sem confirmação.
+- `POST /api/update/check|download|apply` exige loopback e o cabeçalho `x-argos-update: 1`.
+- O download usa `argos-release.json` (plataforma, nome, bytes e SHA-256) e confere o hash antes de extrair. `SHA256SUMS.txt` é o fallback.
+- O staging fica em `<raiz>/.updates`; a troca substitui somente `app/` e preserva `data/`. Se `ARGOS_DATA_DIR` estiver dentro de `app/`, a aplicação é recusada.
+- Modos: `installed` e `portable` aplicam no Windows; `portable` aplica no Linux (inclusive no pacote que roda em modo arquivo). `development`, `docker`, `file` (checkout) e `disabled` só mostram o link da release (ou nem consultam).
+- No Windows, o aplicador roda fora do job do servidor via CIM (`Win32_Process.Create`), espera o PID encerrar, troca `app/`, testa `/api/health` e faz rollback se a nova versão não responder.
+- `ARGOS_DISABLE_UPDATE=1` desliga as consultas. `ARGOS_UPDATE_FEED` e `ARGOS_UPDATE_TEST=1` existem para testes locais do feed.
+- Releases até a v1.1.0 não contêm o atualizador; a primeira release com o recurso precisa ser instalada manualmente uma vez.
+
 ## Interface
 
 Views: **Painel** (resumo, diff e gráficos), **Perfis** (+ **Arquivados**), **Grafo**, **Histórico**, **Atividade** (feed + insights), **Comparar**, **Alertas**, **Radar**, **Regras**, **Casos**, **Varreduras**, **Listas**. Diálogos: **Conexão**, **Dados e backup**, **Ajuda**. **Ctrl+K** abre a busca global.
 
 - **Modo privacidade**: botão no rodapé da lateral censura @, iniciais de avatar e campos de handle para prints; números permanecem visíveis. O estado fica em `argos.privacyMode.v1`.
+- **Atualizações**: botão no rodapé da lateral mostra o estado, as notas da release e as ações de baixar/instalar; o servidor reinicia após a confirmação.
 
 No Grafo:
 

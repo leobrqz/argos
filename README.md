@@ -27,6 +27,7 @@ Argos is a local-first OSINT workspace for mapping public Instagram audiences. I
 - Schedule local sweeps and inspect per-profile diffs after each run.
 - Operate everything from the bundled `argos` CLI, including JSON output for agents.
 - Toggle **privacy mode** to censor @ handles and avatar initials for screenshots; numbers stay readable.
+- Check for official updates inside the app, with SHA-256 verification and an explicit install confirmation.
 
 Use it for OSINT research, audience mapping, brand/community analysis and personal archive review — only with profiles and data you are authorized to inspect.
 
@@ -50,6 +51,14 @@ argos open
 The portable [`Argos-Windows-x64.zip`](https://github.com/leobrqz/argos/releases/latest/download/Argos-Windows-x64.zip) contains the same app plus `argos.cmd` and `argos-server.cmd`. Extract it to a writable directory and run the commands from there.
 
 Data is stored in `data\argos.db` inside the checkout, or in `%LOCALAPPDATA%\Argos\data\argos.db` for the installed package. Set `ARGOS_DATA_DIR` to use another directory.
+
+### Updates
+
+Argos checks the official GitHub release after startup and every six hours. When a newer version exists, the sidebar shows **Atualizações** with the release notes; downloading and installing always require your confirmation.
+
+The updater downloads `Argos-Windows-x64.zip` or `Argos-Linux-x64.tar.gz`, validates the size and SHA-256 from `argos-release.json`, extracts the new `app/` and replaces only that folder. `data/` (SQLite archive, manual session and Playwright profile) is never touched. On Windows, the installed and portable packages restart the local server automatically; on Linux, the portable package does the same. Development checkouts, Docker and file mode show the release link for a manual update instead. The check only reads public release metadata; no archive data is sent to GitHub.
+
+Releases up to **v1.1.0** were published before this feature existed, so the first release that contains the updater must be installed manually once. Set `ARGOS_DISABLE_UPDATE=1` to skip update checks entirely.
 
 ### From source
 

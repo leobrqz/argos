@@ -11,7 +11,7 @@ Cada release publica cinco arquivos:
 - `Argos-Windows-x64.zip` — pacote portátil. Extraia em uma pasta com permissão de escrita e rode `argos setup` / `argos serve`.
 - `Argos-Setup-x64.exe` — instalador sem admin. Instala em `%LOCALAPPDATA%\Argos`, adiciona `%LOCALAPPDATA%\Argos\bin` ao Path do usuário e cria `argos`, `argos-server` e `uninstall.ps1`.
 - `Argos-Linux-x64.tar.gz` — pacote portátil para Linux x86-64, com Node.js 24 x64. Os wrappers iniciam em modo de arquivo local, sem ler sessões do navegador nem executar verificações online.
-- `argos-release.json` — versão, runtime Node, tamanho e SHA-256 dos artefatos.
+- `argos-release.json` — versão, runtime Node, plataforma, nome, tamanho e SHA-256 de cada artefato; o atualizador usa esse manifesto.
 - `SHA256SUMS.txt` — inventário SHA-256 dos três pacotes acima.
 
 Os nomes são fixos para que os links `releases/latest/download/...` continuem válidos. O instalador embute o ZIP portátil como recurso; o `.exe` não baixa nada durante a instalação.
@@ -36,6 +36,30 @@ Os nomes são fixos para que os links `releases/latest/download/...` continuem v
 - Para desinstalar sem apagar dados: `powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Argos\uninstall.ps1"`. Use `-PurgeData` para apagar também `data\`.
 
 O instalador não usa admin, não altera o Path de sistema e não assina o `.exe` com Authenticode. O Windows pode mostrar SmartScreen na primeira execução; confira o SHA-256 publicado.
+
+## Atualizações automáticas
+
+A partir da primeira release que contém o atualizador, o próprio Argos consulta a release estável mais recente no GitHub, baixa o pacote da plataforma e aplica a troca depois da confirmação do usuário. Releases até a **v1.1.0** foram publicadas antes desse recurso; instale a primeira release com updater manualmente uma vez.
+
+O contrato usa os ativos já publicados:
+
+- `argos-release.json` é a fonte de integridade: `format: "argos-release"`, `name: "argos"`, `version` igual à tag e um item em `artifacts` com `platform`, `name`, `bytes` e `sha256` para cada pacote.
+- `SHA256SUMS.txt` é o fallback quando o manifesto não estiver disponível.
+- O nome do pacote é fixo por plataforma: `Argos-Windows-x64.zip` (`win32-x64`) ou `Argos-Linux-x64.tar.gz` (`linux-x64`).
+- O download confere tamanho e SHA-256 antes de extrair. O `app/` novo é validado por `package.json`, `server/index.mjs`, `dist/index.html` e o runtime incluído.
+
+O staging fica em `<raiz>/.updates`, fora de `data/`. A aplicação substitui somente `app/` e reinicia o servidor; `data/argos.db`, `session.json` e `playwright-profile` não são tocados. Se `ARGOS_DATA_DIR` apontar para dentro de `app/`, o updater recusa a aplicação para não apagar dados.
+
+Modos:
+
+- Windows instalado (`%LOCALAPPDATA%\Argos`) e portátil: aplica e reinicia via `bin\argos-server.cmd` ou `argos-server.cmd`.
+- Linux portátil: aplica e reinicia via `argos-server`.
+- Checkout de desenvolvimento, Docker e checkout em modo arquivo: apenas mostram o link da release; não aplicam.
+- `ARGOS_DISABLE_UPDATE=1` desliga as consultas.
+
+No Windows, o aplicador é iniciado por CIM (`Win32_Process.Create`) para sobreviver ao encerramento do servidor. Ele espera o PID antigo, troca `app/`, testa `http://127.0.0.1:<porta>/api/health` e restaura a versão anterior se a nova não responder. O log fica em `<raiz>/.updates/apply.log`.
+
+Para testar localmente sem publicar, use `ARGOS_UPDATE_TEST=1` e `ARGOS_UPDATE_FEED` apontando para um feed HTTP local que sirva o JSON da release, o manifesto e o ZIP/tarball. Esse modo só aceita URLs locais `http://127.0.0.1` ou `http://localhost`; a produção exige HTTPS e os caminhos oficiais do GitHub.
 
 ## Pré-requisitos do build
 
@@ -139,6 +163,8 @@ Se uma publicação falhar depois do draft, rode o comando de novo: o draft é r
 - [ ] O smoke Linux em contêiner sem rede passou com importação e histórico sintéticos.
 - [ ] `gh auth status` está autenticado.
 - [ ] `SHA256SUMS.txt` confere com os três pacotes e o manifesto baixados.
+- [ ] `argos-release.json` contém `platform`, `name`, `bytes` e `sha256` para cada pacote; o ZIP/tarball abre e contém `app/package.json` com a versão da tag.
+- [ ] O painel abre, `/api/update` responde e o modo detectado corresponde à instalação (instalado, portátil ou desenvolvimento).
 - [ ] Os pacotes não contêm dados, `session.json`, `playwright-profile`, `node_modules` de desenvolvimento, `.git` ou segredos; o runtime Linux mantém a licença Node e permissões POSIX dos wrappers.
 - [ ] O instalador foi testado em uma pasta temporária e não adicionou duplicata ao Path.
 - [ ] A versão em `package.json` é maior que a última release.

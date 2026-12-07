@@ -37,6 +37,7 @@ public static class ArgosUninstallEnvironment {
 }
 
 Remove-Item -LiteralPath (Join-Path $root 'app') -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath (Join-Path $root '.updates') -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $bin -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath (Join-Path $root 'install.log') -Force -ErrorAction SilentlyContinue
 

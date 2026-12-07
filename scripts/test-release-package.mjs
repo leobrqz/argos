@@ -140,7 +140,7 @@ async function main() {
       cwd: installDir,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, PORT: String(port), ARGOS_DATA_DIR: serverData },
+      env: { ...process.env, PORT: String(port), ARGOS_DATA_DIR: serverData, ARGOS_UPDATE_TEST: '1', ARGOS_UPDATE_FEED: 'http://127.0.0.1:9/updates' },
     })
     let serverOutput = ''
     server.stdout.on('data', (chunk) => { serverOutput += chunk })
@@ -148,6 +148,12 @@ async function main() {
     try {
       await waitForHealth(port)
       if (!fs.existsSync(path.join(serverData, 'argos.db'))) fail('O servidor não criou o banco em ARGOS_DATA_DIR.')
+      const updateResponse = await fetch(`http://127.0.0.1:${port}/api/update`, { signal: AbortSignal.timeout(3000) })
+      const update = await updateResponse.json()
+      if (!updateResponse.ok || update.mode !== 'installed' || update.canApply !== true || update.currentVersion !== manifest.version) {
+        fail('O atualizador não reconheceu a instalação como instalada.', JSON.stringify(update))
+      }
+      if (!fs.existsSync(path.join(installDir, '.updates'))) fail('O atualizador não criou a pasta .updates.')
     } finally {
       if (server.pid) spawnSync('taskkill', ['/PID', String(server.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
     }
@@ -158,6 +164,7 @@ async function main() {
       fail('O desinstalador não removeu app/bin.')
     }
     if (!fs.existsSync(path.join(installDir, 'data'))) fail('O desinstalador apagou os dados sem -PurgeData.')
+    if (fs.existsSync(path.join(installDir, '.updates'))) fail('O desinstalador não removeu a pasta .updates.')
 
     console.log(JSON.stringify({
       ok: true,

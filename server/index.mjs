@@ -12,6 +12,8 @@ import { createSweepScheduler } from './sweep-scheduler.mjs'
 import { deliverToWebhooks, postWebhook, testPayload } from './webhooks.mjs'
 import { radarPayload } from './radar-core.mjs'
 import { createRuleEngine } from './rule-engine.mjs'
+import { createUpdateService, registerUpdateRoutes } from './update-service.mjs'
+import { DATA_DIR } from './paths.mjs'
 import { findFirefoxSession } from './firefox-session.mjs'
 import {
   clearManualSession,
@@ -22,6 +24,7 @@ import {
 } from './session-store.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const PACKAGE_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version
 const PORT = Number(process.env.PORT) || 8787
 const HOST = process.env.HOST || '127.0.0.1'
 // File mode is for local archive/import containers without browser or credentials.
@@ -47,6 +50,17 @@ app.use((request, response, next) => {
   response.setHeader('Cache-Control', 'no-store')
   next()
 })
+
+let shutdownServer = () => {}
+const updateService = createUpdateService({
+  appRoot: ROOT,
+  dataDir: DATA_DIR,
+  currentVersion: PACKAGE_VERSION,
+  env: process.env,
+  isBusy: () => Boolean(activeJobId),
+  shutdown: () => shutdownServer(),
+})
+registerUpdateRoutes(app, updateService)
 
 function resolveSession() {
   if (FILE_MODE) return null
@@ -850,13 +864,23 @@ const server = app.listen(PORT, HOST, () => {
   }
   archive.seedDefaultWebhooks()
   if (!FILE_MODE) scheduler.start()
+  updateService.start()
 })
 
+let shuttingDown = false
 const shutdown = () => {
+  if (shuttingDown) return
+  shuttingDown = true
+  updateService.dispose()
   scheduler.stop()
-  server.close(() => process.exit(0))
-  setTimeout(() => process.exit(0), 1500).unref?.()
+  const finish = () => {
+    try { archive.close() } catch { /* o banco já pode estar fechado */ }
+    process.exit(0)
+  }
+  server.close(finish)
+  setTimeout(finish, 1500).unref?.()
 }
+shutdownServer = shutdown
 process.on('SIGINT', shutdown)
 process.on('SIGTERM', shutdown)
 

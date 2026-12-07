@@ -77,6 +77,8 @@ import { CasesPage } from './CasesPage'
 import { ProfileCharts } from './ProfileCharts'
 import { CommandPalette } from './CommandPalette'
 import { PrivacyMasker } from './PrivacyMasker'
+import { UpdateDialog } from './UpdateDialog'
+import { useUpdates } from './useUpdates'
 import { PRIVACY_KEY, readPrivacyMode } from './privacy'
 import { loadProfileHistory, type ProfileHistory } from './history'
 import { loadCoverage, type CoverageSuggestion } from './coverage'
@@ -1249,6 +1251,9 @@ export default function App() {
   const [view, setView] = useState<View>('overview')
   const [ready, setReady] = useState(false)
   const [privacyMode, setPrivacyMode] = useState(readPrivacyMode)
+  const [updateOpen, setUpdateOpen] = useState(false)
+  const updates = useUpdates()
+  const updateNoticeVersion = useRef('')
   const [favorites, setFavorites] = useState<string[]>([])
   const [flagged, setFlagged] = useState<string[]>([])
   const [archived, setArchived] = useState<string[]>([])
@@ -1437,6 +1442,13 @@ export default function App() {
   const togglePrivacy = () => {
     setPrivacyMode((value) => !value)
   }
+
+  useEffect(() => {
+    const version = updates.snapshot?.availableVersion
+    if (updates.snapshot?.status !== 'available' || !version || updateNoticeVersion.current === version) return
+    updateNoticeVersion.current = version
+    setNotice({ kind: 'info', message: `Atualização v${version} disponível. Abra “Atualizações” na barra lateral para instalar.` })
+  }, [updates.snapshot?.status, updates.snapshot?.availableVersion])
 
   const toggleFavorite = async (handle: string) => {
     const normalized = normalizeHandle(handle)
@@ -1802,6 +1814,10 @@ export default function App() {
           <button className={`nav-link nav-link--subtle ${privacyMode ? 'is-active' : ''}`} onClick={togglePrivacy} aria-pressed={privacyMode} aria-label={privacyMode ? 'Desativar modo privacidade' : 'Ativar modo privacidade'} title={privacyMode ? 'Desativar modo privacidade' : 'Censurar @ para prints'}>
             {privacyMode ? <EyeOff size={16} /> : <Eye size={16} />}<span>Modo privacidade</span>
           </button>
+          <button className="nav-link nav-link--subtle" onClick={() => setUpdateOpen(true)} aria-label={updates.snapshot?.status === 'available' ? `Atualizações: versão ${updates.snapshot.availableVersion} disponível` : 'Atualizações'} title={updates.snapshot?.status === 'available' ? `Atualização v${updates.snapshot.availableVersion} disponível` : 'Verificar atualizações'}>
+            <RefreshCw size={16} className={updates.snapshot?.status === 'checking' || updates.snapshot?.status === 'downloading' || updates.snapshot?.status === 'applying' ? 'sweep-spin' : undefined} /><span>Atualizações</span>
+            {updates.snapshot?.status === 'available' && <span className="update-nav-dot" aria-hidden="true" />}
+          </button>
           <button className="nav-link nav-link--subtle" onClick={openConnection}><PlugZap size={16} /><span>Conexão</span></button>
           <button className="nav-link nav-link--subtle" onClick={() => setDataOpen(true)}><HardDrive size={16} /><span>Dados e backup</span></button>
           <button className="nav-link nav-link--subtle" onClick={() => setHelpOpen(true)}><CircleHelp size={16} /><span>Ajuda</span></button>
@@ -1814,6 +1830,7 @@ export default function App() {
               <h1>{pageTitle}</h1>
               {topbarContext && <span>{topbarContext}</span>}
               {privacyMode && <span className="privacy-pill" title="Os @ estão censurados nesta tela"><EyeOff size={11} /> Privacidade</span>}
+              {updates.snapshot?.status === 'available' && <button className="update-pill" onClick={() => setUpdateOpen(true)} title={`Atualização v${updates.snapshot.availableVersion} disponível`}><RefreshCw size={11} /> v{updates.snapshot.availableVersion}</button>}
             </div>
             {accounts.length > 0 && <button className="button button--accent topbar-action" onClick={beginScan}><Plus size={15} /> Nova verificação</button>}
           </header>
@@ -1851,6 +1868,19 @@ export default function App() {
       />
       <ConnectionDialog isOpen={connectionOpen} onClose={() => setConnectionOpen(false)} connection={connection} busy={connectionBusy} error={connectionError} onDetect={refreshConnection} onSaveManual={handleSaveManual} onClearManual={handleClearManual} />
       <HelpDialog isOpen={helpOpen} onClose={() => setHelpOpen(false)} onOpenConnection={openConnection} />
+      <UpdateDialog
+        isOpen={updateOpen}
+        onClose={() => setUpdateOpen(false)}
+        snapshot={updates.snapshot}
+        error={updates.error}
+        busy={updates.busy}
+        connectionLost={updates.connectionLost}
+        appliedVersion={updates.appliedVersion}
+        onCheck={() => { void updates.check() }}
+        onDownload={() => { void updates.download() }}
+        onApply={() => { void updates.apply() }}
+        onReload={updates.reload}
+      />
       <DataDialog isOpen={dataOpen} onClose={() => setDataOpen(false)} onExport={handleExport} onRestoreFile={handleRestore} onImportExport={handleImportExport} onRemove={handleRemoveAccount} activeHandle={activeHandle} snapshotCount={activeSnapshots.length} accountsCount={accounts.length} backupInputRef={restoreInputRef} />
       {restoreBusy && <div className="restore-overlay"><span className="spinner spinner--large" /><strong>Restaurando o backup…</strong><span>As verificações estão sendo adicionadas ao arquivo local.</span></div>}
     </div>

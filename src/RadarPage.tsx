@@ -26,6 +26,7 @@ import {
   type RadarHandle,
   type RadarRelation,
 } from './radar'
+import { maskIfPrivate } from './privacy'
 
 const RELATION_LABELS: Record<RadarRelation, string> = {
   mutual: 'mútuo',
@@ -115,7 +116,7 @@ export function RadarPage({ accounts, onOpenProfile }: { accounts: string[]; onO
   }
 
   const handleDelete = async (item: RadarHandle) => {
-    if (!window.confirm(`Remover @${item.handle} do radar?`)) return
+    if (!window.confirm(maskIfPrivate(`Remover @${item.handle} do radar?`))) return
     setBusy(`delete:${item.handle}`)
     try {
       await deleteRadarHandle(item.handle)
@@ -281,7 +282,7 @@ function RadarEditor({ item, saving, onClose, onSave }: {
         </header>
         <form onSubmit={submit}>
           <div className="sweep-dialog__body">
-            <label className="sweep-field"><span>Handle</span><input value={handle} onChange={(event) => setHandle(event.target.value)} placeholder="perfil ou @perfil" autoFocus disabled={Boolean(item)} /></label>
+            <label className="sweep-field"><span>Handle</span><input value={handle} data-privacy-handle onChange={(event) => setHandle(event.target.value)} placeholder="perfil ou @perfil" autoFocus disabled={Boolean(item)} /></label>
             <label className="sweep-field"><span>Nota <small>(opcional)</small></span><textarea value={note} onChange={(event) => setNote(event.target.value)} maxLength={500} rows={3} placeholder="Por que este @ está no radar?" /></label>
             <label className="sweep-check">
               <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />

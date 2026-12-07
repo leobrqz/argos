@@ -26,6 +26,7 @@ Argos is a local-first OSINT workspace for mapping public Instagram audiences. I
 - Automate alerts, notes and webhooks with local rules.
 - Schedule local sweeps and inspect per-profile diffs after each run.
 - Operate everything from the bundled `argos` CLI, including JSON output for agents.
+- Toggle **privacy mode** to censor @ handles and avatar initials for screenshots; numbers stay readable.
 
 Use it for OSINT research, audience mapping, brand/community analysis and personal archive review — only with profiles and data you are authorized to inspect.
 

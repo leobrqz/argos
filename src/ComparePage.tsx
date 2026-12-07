@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { ApiError } from './api'
 import { loadComparison, type CompareResult } from './compare'
+import { maskIfPrivate } from './privacy'
 
 const MAX_PROFILES = 6
 
@@ -83,7 +84,7 @@ export function ComparePage({ accounts, favorites = [] }: { accounts: string[]; 
   const copy = async () => {
     if (!result) return
     try {
-      await navigator.clipboard.writeText(comparisonText(result))
+      await navigator.clipboard.writeText(maskIfPrivate(comparisonText(result)))
       setNotice('Relatório copiado.')
     } catch {
       setNotice('Não consegui copiar o relatório.')
@@ -185,7 +186,7 @@ export function ComparePage({ accounts, favorites = [] }: { accounts: string[]; 
           <section className="compare-section">
             <header className="compare-section__head">
               <div><h3>Audiência em comum</h3><span>{audience?.total ?? 0} pessoas aparecem em 2 ou mais perfis selecionados.</span></div>
-              <label className="activity-search compare-audience-search"><Search size={14} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar @..." aria-label="Buscar na audiência" /></label>
+              <label className="activity-search compare-audience-search"><Search size={14} /><input value={query} data-privacy-handle onChange={(event) => setQuery(event.target.value)} placeholder="Buscar @..." aria-label="Buscar na audiência" /></label>
             </header>
             <div className="compare-tabs" role="tablist">
               <button type="button" role="tab" aria-selected={tab === 'followers'} className={tab === 'followers' ? 'is-active' : ''} onClick={() => setTab('followers')}>Seguidores <span>{result.shared.followers.total}</span></button>

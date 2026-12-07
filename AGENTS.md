@@ -30,7 +30,7 @@ Argos é um painel local para acompanhar seguidores/seguindo de perfis do Instag
 npm run dev        # API (8787) + UI (5173) + receptor de webhooks (8790)
 npm run dev:api    # só a API
 npm run dev:web    # só o Vite
-npm test           # vitest (79 testes)
+npm test           # vitest (93 testes)
 npm run build      # tsc + vite build
 npm start          # API servindo dist/ em 8787
 npm run webhooks   # receptor local de webhooks em 127.0.0.1:8790
@@ -215,6 +215,8 @@ O Argos publica um pacote Windows x64 com servidor, interface, CLI e runtime Nod
 
 Views: **Painel** (resumo, diff e gráficos), **Perfis** (+ **Arquivados**), **Grafo**, **Histórico**, **Atividade** (feed + insights), **Comparar**, **Alertas**, **Radar**, **Regras**, **Casos**, **Varreduras**, **Listas**. Diálogos: **Conexão**, **Dados e backup**, **Ajuda**. **Ctrl+K** abre a busca global.
 
+- **Modo privacidade**: botão no rodapé da lateral censura @, iniciais de avatar e campos de handle para prints; números permanecem visíveis. O estado fica em `argos.privacyMode.v1`.
+
 No Grafo:
 
 - **Apenas relações**: filtro global (Segue/Seguidores/Mútuos + Caminhos entre perfis). O botão liga/desliga; a seta abre as opções.
@@ -232,7 +234,7 @@ No Grafo:
 - **Cobertura**: sugestões na página Perfis de próximos perfis a verificar, com nota e motivo.
 - Clicar num nó abre o dossiê.
 
-Chaves de `localStorage` (preserve): `argos.activeHandle`, `argos.graph.freeMode`, `argos.graph.positions.v1`, `argos.graph.nodeScale.v1`, `argos.graph.closeness.v1`, `argos.graph.closenessScope.v1`, `argos.graph.communities.v1`, `argos.graph.globalFilters.v1`, `argos.graph.nodeFilters.v1`, `argos.activity.lastSeen`.
+Chaves de `localStorage` (preserve): `argos.activeHandle`, `argos.graph.freeMode`, `argos.graph.positions.v1`, `argos.graph.nodeScale.v1`, `argos.graph.closeness.v1`, `argos.graph.closenessScope.v1`, `argos.graph.communities.v1`, `argos.graph.globalFilters.v1`, `argos.graph.nodeFilters.v1`, `argos.activity.lastSeen`, `argos.privacyMode.v1`.
 
 ## Antes de concluir uma mudança
 

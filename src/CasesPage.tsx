@@ -35,6 +35,7 @@ import {
 } from './cases'
 import { loadAlerts, type Alert } from './alerts'
 import { loadRadar, type RadarHandle } from './radar'
+import { maskIfPrivate } from './privacy'
 
 const COLORS = ['#2f6a4a', '#b04f3c', '#b58a4c', '#4f6d9a', '#7a5a8f', '#3f7f86']
 const EVENT_LABELS: Record<string, string> = {
@@ -193,7 +194,7 @@ export function CasesPage({ accounts, onOpenProfile }: { accounts: string[]; onO
   const copy = async () => {
     if (!detail) return
     try {
-      await navigator.clipboard.writeText(report(detail))
+      await navigator.clipboard.writeText(maskIfPrivate(report(detail)))
       setNotice('Relatório do caso copiado.')
     } catch {
       setNotice('Não consegui copiar o relatório.')

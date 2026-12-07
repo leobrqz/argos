@@ -33,6 +33,7 @@ import {
   X,
 } from 'lucide-react'
 import { loadDossier, loadGraph, saveDossierNotes, type ClosenessTier, type Dossier, type DossierEvent, type GraphData, type GraphEdge, type GraphNode, type ProfileAccount } from './db'
+import { maskHandle } from './privacy'
 
 type SimNode = GraphNode & SimulationNodeDatum
 type SimLink = SimulationLinkDatum<SimNode> & {
@@ -419,6 +420,7 @@ function endpoint(node: SimNode | string): SimNode | undefined {
 }
 
 export function GraphPage({
+  privacyMode,
   accounts,
   favorites,
   flagged,
@@ -430,6 +432,7 @@ export function GraphPage({
   onToggleFlag,
   onOpenProfile,
 }: {
+  privacyMode: boolean
   accounts: ProfileAccount[]
   favorites: string[]
   flagged: string[]
@@ -1665,7 +1668,7 @@ export function GraphPage({
         const showLabel = isAnchor || hovered || selected || queryMatch || investigated
         if (showLabel) {
           context.font = `${isAnchor ? '600' : '500'} ${(isAnchor ? 11 : 10) * labelScale}px 'DM Sans Variable', system-ui, sans-serif`
-          const text = `@${node.id}`
+          const text = privacyMode ? maskHandle(node.id) : `@${node.id}`
           const textWidth = context.measureText(text).width
           const padX = 5 * labelScale
           const labelHeight = (isAnchor ? 18 : 16) * labelScale
@@ -1702,7 +1705,7 @@ export function GraphPage({
     }
     drawRef.current = draw
     draw()
-  }, [activeClosenessScope, anchorProximity, closenessMode, communityFocus, communityMode, data?.communities, flaggedSet, freeMode, hoverRef, investigationActive, investigationCenter, investigationTargetSet, nodeScale, query, selectedId, size])
+  }, [activeClosenessScope, anchorProximity, closenessMode, communityFocus, communityMode, data?.communities, flaggedSet, freeMode, hoverRef, investigationActive, investigationCenter, investigationTargetSet, nodeScale, privacyMode, query, selectedId, size])
 
   useEffect(() => {
     if (!filterOpen) return
@@ -1907,6 +1910,7 @@ export function GraphPage({
                   if (node) centerOn(node)
                 }}
                 placeholder="Buscar perfil…"
+                data-privacy-handle
                 aria-label="Buscar no grafo"
               />
               {query && <button type="button" aria-label="Limpar busca" onClick={() => setQuery('')}><X size={12} /></button>}
@@ -2082,6 +2086,7 @@ export function GraphPage({
                   value={investigationQuery}
                   onChange={(event) => setInvestigationQuery(event.target.value)}
                   placeholder="Buscar qualquer perfil do grafo…"
+                  data-privacy-handle
                   aria-label="Buscar perfil para investigar"
                 />
                 {investigationQuery && <button type="button" aria-label="Limpar busca" onClick={() => setInvestigationQuery('')}><X size={11} /></button>}

@@ -16,6 +16,7 @@ import {
 import { ApiError } from './api'
 import { loadAlerts, removeAlert, saveAlert, type Alert } from './alerts'
 import type { AlertLevel } from './db'
+import { maskIfPrivate } from './privacy'
 
 const LEVEL_LABELS: Record<AlertLevel, string> = {
   attention: 'Atenção',
@@ -115,7 +116,7 @@ export function AlertsPage({ accounts, onFlagsChanged }: { accounts: string[]; o
   }
 
   const handleRemove = async (alert: Alert) => {
-    if (!window.confirm(`Remover o alerta de @${alert.handle}?`)) return
+    if (!window.confirm(maskIfPrivate(`Remover o alerta de @${alert.handle}?`))) return
     setBusy(alert.handle)
     try {
       await removeAlert(alert.handle)
@@ -136,7 +137,7 @@ export function AlertsPage({ accounts, onFlagsChanged }: { accounts: string[]; o
       ...alerts.map((alert) => `- [${LEVEL_LABELS[alert.level]}] @${alert.handle}${alert.reason ? ` — ${alert.reason}` : ''}`),
     ]
     try {
-      await navigator.clipboard.writeText(lines.join('\n'))
+      await navigator.clipboard.writeText(maskIfPrivate(lines.join('\n')))
       setNotice('Lista copiada.')
     } catch {
       setNotice('Não consegui copiar a lista.')
@@ -258,7 +259,7 @@ function AlertEditor({ alert, accounts, saving, onClose, onSave }: {
           <div className="sweep-dialog__body">
             <label className="sweep-field">
               <span>Perfil</span>
-              <input value={handle} onChange={(event) => setHandle(event.target.value)} list="alert-profiles" placeholder="perfil ou @perfil" autoFocus disabled={Boolean(alert)} />
+              <input value={handle} data-privacy-handle onChange={(event) => setHandle(event.target.value)} list="alert-profiles" placeholder="perfil ou @perfil" autoFocus disabled={Boolean(alert)} />
               <datalist id="alert-profiles">{accounts.map((item) => <option key={item} value={item} />)}</datalist>
             </label>
 

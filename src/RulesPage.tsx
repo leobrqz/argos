@@ -330,7 +330,7 @@ function RuleEditor({ rule, accounts, webhooks, saving, onClose, onSave }: {
             </div>
 
             <div className="rule-row">
-              <label className="sweep-field"><span>Handles específicos <small>(opcional)</small></span><input value={handles} onChange={(event) => setHandles(event.target.value)} placeholder="alvo1, alvo2" /></label>
+              <label className="sweep-field"><span>Handles específicos <small>(opcional)</small></span><input value={handles} data-privacy-handle onChange={(event) => setHandles(event.target.value)} placeholder="alvo1, alvo2" /></label>
               {needsThreshold && <label className="sweep-field rule-threshold"><span>Limite</span><input type="number" min={1} value={threshold} onChange={(event) => setThreshold(Number(event.target.value) || 1)} /></label>}
               {trigger === 'radar-relation' && <label className="sweep-field rule-threshold"><span>Relação</span><select value={relation} onChange={(event) => setRelation(event.target.value as RuleInput['scope']['relation'])}><option value="">qualquer</option><option value="mutual">mútuo</option><option value="follower">seguidor</option><option value="following">seguindo</option></select></label>}
             </div>

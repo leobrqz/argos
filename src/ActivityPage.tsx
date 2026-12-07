@@ -20,6 +20,7 @@ import { ApiError } from './api'
 import { loadActivity, type ActivityEvent, type ActivityFeed, type ActivityType } from './activity'
 import { loadIdentityChanges, type IdentityChange } from './identity'
 import { loadInsights, type Insight } from './insights'
+import { maskIfPrivate } from './privacy'
 
 const LAST_SEEN_KEY = 'argos.activity.lastSeen'
 
@@ -179,7 +180,7 @@ export function ActivityPage({ accounts, onOpenProfile }: { accounts: string[]; 
         ...events.map((event) => `- ${formatDay(event.at)} ${formatTime(event.at)} · ${event.type} · @${event.handle} · @${event.account}`),
       ]
     try {
-      await navigator.clipboard.writeText(lines.join('\n'))
+      await navigator.clipboard.writeText(maskIfPrivate(lines.join('\n')))
       setNotice('Resumo copiado.')
     } catch {
       setNotice('Não consegui copiar o resumo.')
@@ -230,7 +231,7 @@ export function ActivityPage({ accounts, onOpenProfile }: { accounts: string[]; 
       </section>
 
       <section className="activity-controls">
-        <label className="activity-search"><Search size={14} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar @..." aria-label="Buscar na atividade" /></label>
+        <label className="activity-search"><Search size={14} /><input value={query} data-privacy-handle onChange={(event) => setQuery(event.target.value)} placeholder="Buscar @..." aria-label="Buscar na atividade" /></label>
         <label className="activity-select"><span>Perfil</span>
           <select value={account} onChange={(event) => setAccount(event.target.value)}>
             <option value="">Todos os perfis</option>

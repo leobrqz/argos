@@ -50,6 +50,7 @@ import {
   type Webhook,
   type WebhookInput,
 } from './sweeps'
+import { maskIfPrivate } from './privacy'
 
 const WEEKDAYS = [
   { value: 0, label: 'Dom' },
@@ -365,7 +366,7 @@ export function SweepsPage({ profiles = [], favorites = [] }: { profiles?: strin
 
   const handleCopyRun = async (run: SweepRun) => {
     try {
-      await navigator.clipboard.writeText(runToText(run))
+      await navigator.clipboard.writeText(maskIfPrivate(runToText(run)))
       setNotice({ kind: 'success', message: 'Resumo copiado.' })
     } catch {
       setNotice({ kind: 'error', message: 'Não consegui copiar o resumo.' })
@@ -608,6 +609,7 @@ function HandleCombobox({ value, onChange, profiles, favorites, ariaLabel }: {
         onFocus={() => setOpen(true)}
         onKeyDown={handleKeyDown}
         placeholder="perfil"
+        data-privacy-handle
         aria-label={ariaLabel}
         role="combobox"
         aria-expanded={open}

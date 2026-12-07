@@ -15,6 +15,8 @@ import {
   ChevronRight,
   CircleHelp,
   Download,
+  Eye,
+  EyeOff,
   GitCompareArrows,
   HardDrive,
   History,
@@ -74,6 +76,8 @@ import { RulesPage } from './RulesPage'
 import { CasesPage } from './CasesPage'
 import { ProfileCharts } from './ProfileCharts'
 import { CommandPalette } from './CommandPalette'
+import { PrivacyMasker } from './PrivacyMasker'
+import { PRIVACY_KEY, readPrivacyMode } from './privacy'
 import { loadProfileHistory, type ProfileHistory } from './history'
 import { loadCoverage, type CoverageSuggestion } from './coverage'
 import {
@@ -382,7 +386,7 @@ function ScanDialog({
         </div>
         <div className="dialog-content">
           <label className="field-label" htmlFor="profile-handle">Perfil do Instagram</label>
-          <div className="handle-input"><span>@</span><input id="profile-handle" value={handle} onChange={(event) => setHandle(event.target.value)} placeholder="nasa ou instagram.com/nasa" autoFocus disabled={scanning} /></div>
+          <div className="handle-input"><span>@</span><input id="profile-handle" data-privacy-handle value={handle} onChange={(event) => setHandle(event.target.value)} placeholder="nasa ou instagram.com/nasa" autoFocus disabled={scanning} /></div>
           <p className="field-hint">Aceita o @, o nome de usuário ou o link completo do perfil.</p>
           {invalid && <p className="field-validation" role="alert">Use de 1 a 30 letras, números, pontos ou sublinhados, ou cole um link do Instagram.</p>}
           <div className="scan-limits">
@@ -555,6 +559,7 @@ function HelpDialog({
             </ol>
           </div>
           <p className="connection-footnote"><Info size={13} /> Perfis privados só aparecem se a conta conectada já os seguir. O Instagram pode limitar listas muito grandes.</p>
+          <p className="connection-footnote"><EyeOff size={13} /> No <strong>modo privacidade</strong>, todos os @ exibidos na interface são censurados para prints. Os números continuam visíveis, e o modo fica salvo neste navegador.</p>
         </div>
         <div className="dialog-footer"><div><button className="button button--quiet" onClick={onOpenConnection}><PlugZap size={14} /> Conexão</button><button className="button button--primary" onClick={onClose}>Entendi</button></div></div>
       </section>
@@ -632,7 +637,7 @@ function DataDialog({
           <section className="instagram-import" aria-labelledby="instagram-import-title">
             <h3 id="instagram-import-title">Importar exportação oficial do Instagram</h3>
             <p>Selecione os JSON de seguidores e seguindo baixados da sua própria conta. Para listas divididas, selecione todas as partes (followers_1.json, followers_2.json etc.); o Argos aponta partes com lacunas.</p>
-            <label className="sweep-field"><span>Perfil dono dos dados</span><input value={exportHandle} onChange={(event) => setExportHandle(event.target.value)} placeholder="@seu_perfil" autoComplete="off" /></label>
+            <label className="sweep-field"><span>Perfil dono dos dados</span><input value={exportHandle} data-privacy-handle onChange={(event) => setExportHandle(event.target.value)} placeholder="@seu_perfil" autoComplete="off" /></label>
             {exportHandle.trim() && !normalizedExportHandle && <p className="form-error" role="alert">Digite um @ válido para identificar esta conta.</p>}
             {!exportHandle.trim() && exportData && <p className="form-error" role="alert">Informe o @ dono dos dados para habilitar a confirmação.</p>}
             <label className="backup-upload"><Archive size={17} /><span><strong>Arquivos JSON</strong><small>{exportFiles.length ? `${exportFiles.length} arquivo(s) selecionado(s)` : 'followers_1…N.json e following.json · até 25 MB cada'}</small></span><input type="file" accept=".json,application/json" multiple onChange={(event) => { void selectExportFiles(Array.from(event.target.files ?? [])); event.target.value = '' }} /><span className="backup-upload__action">Escolher</span></label>
@@ -1203,7 +1208,7 @@ function SnapshotListView({
               <button role="tab" aria-selected={listType === 'followers'} className={listType === 'followers' ? 'is-active' : ''} onClick={() => { setListType('followers'); setSearchTerm('') }}>Seguidores <span>{count(snapshot.followersCount)}</span></button>
               <button role="tab" aria-selected={listType === 'following'} className={listType === 'following' ? 'is-active' : ''} onClick={() => { setListType('following'); setSearchTerm('') }}>Seguindo <span>{count(snapshot.followingCount)}</span></button>
             </div>
-            <label className="network-search"><Search size={15} /><input value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder="Buscar @..." /></label>
+            <label className="network-search"><Search size={15} /><input value={searchTerm} data-privacy-handle onChange={(event) => setSearchTerm(event.target.value)} placeholder="Buscar @..." /></label>
           </div>
         </div>
         {filtered.length === 0 ? <div className="network-empty"><Search size={20} /><strong>{searchTerm ? 'Nenhum perfil encontrado' : 'Esta lista está vazia'}</strong><span>{searchTerm ? 'Tente outro nome.' : 'Esta verificação não tem perfis nesta lista.'}</span></div> : (
@@ -1243,6 +1248,7 @@ export default function App() {
   const [activeHandle, setActiveHandle] = useState('')
   const [view, setView] = useState<View>('overview')
   const [ready, setReady] = useState(false)
+  const [privacyMode, setPrivacyMode] = useState(readPrivacyMode)
   const [favorites, setFavorites] = useState<string[]>([])
   const [flagged, setFlagged] = useState<string[]>([])
   const [archived, setArchived] = useState<string[]>([])
@@ -1310,6 +1316,12 @@ export default function App() {
       try { localStorage.setItem('argos.activeHandle', activeHandle) } catch { /* O histórico funciona sem persistir a seleção. */ }
     }
   }, [activeHandle])
+
+  useEffect(() => {
+    document.body.classList.toggle('privacy-mode', privacyMode)
+    try { localStorage.setItem(PRIVACY_KEY, privacyMode ? '1' : '0') } catch { /* O modo continua só nesta sessão. */ }
+    return () => document.body.classList.remove('privacy-mode')
+  }, [privacyMode])
 
   useEffect(() => {
     if (!activeHandle) {
@@ -1420,6 +1432,10 @@ export default function App() {
     setScanError('')
     setScanOpen(true)
     getConnection().then(setConnection).catch(() => { /* O diálogo mostra o estado da última consulta. */ })
+  }
+
+  const togglePrivacy = () => {
+    setPrivacyMode((value) => !value)
   }
 
   const toggleFavorite = async (handle: string) => {
@@ -1744,7 +1760,8 @@ export default function App() {
   const noticeIcon = notice?.kind === 'success' ? <Check size={15} /> : notice?.kind === 'error' ? <Info size={15} /> : <ShieldCheck size={15} />
 
   return (
-    <div className="app-shell">
+    <div className={privacyMode ? 'app-shell privacy-mode' : 'app-shell'}>
+      <PrivacyMasker active={privacyMode} />
       <aside className="sidebar">
         <a className="brand" href="#inicio" onClick={(event) => { event.preventDefault(); setView('overview') }}>
           <img className="brand-mark" src="/argos-mark.svg" alt="" aria-hidden="true" draggable={false} />
@@ -1782,6 +1799,9 @@ export default function App() {
           <button className={`nav-link ${view === 'network' ? 'is-active' : ''}`} onClick={goToNetwork}><UsersRound size={16} /><span>Listas</span></button>
         </nav>
         <div className="sidebar-bottom">
+          <button className={`nav-link nav-link--subtle ${privacyMode ? 'is-active' : ''}`} onClick={togglePrivacy} aria-pressed={privacyMode} aria-label={privacyMode ? 'Desativar modo privacidade' : 'Ativar modo privacidade'} title={privacyMode ? 'Desativar modo privacidade' : 'Censurar @ para prints'}>
+            {privacyMode ? <EyeOff size={16} /> : <Eye size={16} />}<span>Modo privacidade</span>
+          </button>
           <button className="nav-link nav-link--subtle" onClick={openConnection}><PlugZap size={16} /><span>Conexão</span></button>
           <button className="nav-link nav-link--subtle" onClick={() => setDataOpen(true)}><HardDrive size={16} /><span>Dados e backup</span></button>
           <button className="nav-link nav-link--subtle" onClick={() => setHelpOpen(true)}><CircleHelp size={16} /><span>Ajuda</span></button>
@@ -1793,6 +1813,7 @@ export default function App() {
             <div className="topbar-title">
               <h1>{pageTitle}</h1>
               {topbarContext && <span>{topbarContext}</span>}
+              {privacyMode && <span className="privacy-pill" title="Os @ estão censurados nesta tela"><EyeOff size={11} /> Privacidade</span>}
             </div>
             {accounts.length > 0 && <button className="button button--accent topbar-action" onClick={beginScan}><Plus size={15} /> Nova verificação</button>}
           </header>
@@ -1803,7 +1824,7 @@ export default function App() {
             {view === 'overview' && <Overview latest={latest} previous={previous} account={activeAccount} latestLists={latest ? listsByKey[latest.snapshotKey] : undefined} previousLists={previous ? listsByKey[previous.snapshotKey] : undefined} history={profileHistory} onGoToHistory={goToHistory} onScan={beginScan} connection={connection} onOpenConnection={openConnection} />}
             {view === 'profiles' && <ProfilesPage accounts={activeAccounts} snapshots={snapshots} favorites={favorites} flagged={flagged} archived={archived} onOpenProfile={setAccount} onToggleFavorite={toggleFavorite} onToggleFlag={toggleFlag} onArchive={handleArchive} onOpenArchived={() => setView('archived')} onScan={beginScan} onScanProfile={beginScanFor} connection={connection} onOpenConnection={openConnection} />}
             {view === 'archived' && <ArchivedPage archived={archived} flagged={flagged} accounts={accounts} snapshots={snapshots} onUnarchive={handleUnarchive} onBack={() => setView('profiles')} />}
-            {view === 'graph' && <GraphPage accounts={activeAccounts} favorites={favorites.filter((handle) => !archived.includes(handle))} flagged={flagged} archived={archived} snapshots={snapshots} onScan={beginScan} onScanProfile={beginScanFor} onToggleFavorite={toggleFavorite} onToggleFlag={toggleFlag} onOpenProfile={setAccount} />}
+            {view === 'graph' && <GraphPage privacyMode={privacyMode} accounts={activeAccounts} favorites={favorites.filter((handle) => !archived.includes(handle))} flagged={flagged} archived={archived} snapshots={snapshots} onScan={beginScan} onScanProfile={beginScanFor} onToggleFavorite={toggleFavorite} onToggleFlag={toggleFlag} onOpenProfile={setAccount} />}
             {view === 'history' && <HistoryPage snapshots={activeSnapshots} olderKey={olderKey} newerKey={newerKey} setOlderKey={setOlderKey} setNewerKey={setNewerKey} lists={listsByKey} onOpenSnapshot={openSnapshotLists} onScan={beginScan} />}
             {view === 'activity' && <ActivityPage accounts={activeAccounts.map((account) => account.handle)} onOpenProfile={setAccount} />}
             {view === 'compare' && <ComparePage accounts={activeAccounts.map((account) => account.handle)} favorites={favorites.filter((handle) => !archived.includes(handle))} />}

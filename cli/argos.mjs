@@ -31,7 +31,7 @@ const KNOWN_FLAGS = new Set([
   'relation', 'alerted-only', 'webhook', 'text', 'tags', 'note', 'enabled', 'disabled',
   'name', 'url', 'event', 'events', 'item', 'time', 'weekday', 'weekdays', 'clear-items',
   'runs', 'wait', 'at', 'cookie', 'sessionid', 'csrf', 'csrf-token', 'communities',
-  'required', 'headless', 'port',
+  'required', 'headless', 'port', 'with-deps', 'browser',
 ])
 
 const COMMANDS = {

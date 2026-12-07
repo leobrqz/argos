@@ -107,7 +107,7 @@ Argos checks the official GitHub release after startup and every six hours. When
 
 The updater downloads `Argos-Windows-x64.zip` or `Argos-Linux-x64.tar.gz`, validates the size and SHA-256 from `argos-release.json`, extracts the new `app/` and replaces only that folder. `data/` (SQLite archive, manual session and Playwright profiles) is never touched. On Windows, the installed and portable packages restart the local server automatically; on Linux, the portable package does the same. Development checkouts, Docker and file mode show the release link for a manual update instead.
 
-**v1.2.0 introduced the updater.** Versions up to v1.1.0 must be updated manually once; from v1.2.0 onward, future releases can update in place. The current release is **v1.2.2**, which adds live scans in Docker with a manual session and baked-in Firefox/Chromium. After upgrading from v1.2.0 or earlier, run `argos setup` again to download Chromium. Set `ARGOS_DISABLE_UPDATE=1` to skip update checks entirely.
+Set `ARGOS_DISABLE_UPDATE=1` to skip update checks entirely.
 
 ## Import your Instagram export
 

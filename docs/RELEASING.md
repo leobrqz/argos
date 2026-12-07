@@ -39,7 +39,7 @@ O instalador não usa admin, não altera o Path de sistema e não assina o `.exe
 
 ## Atualizações automáticas
 
-A partir da **v1.2.0**, o próprio Argos consulta a release estável mais recente no GitHub, baixa o pacote da plataforma e aplica a troca depois da confirmação do usuário. Versões até a v1.1.0 foram publicadas antes desse recurso e precisam ser atualizadas manualmente uma vez.
+O próprio Argos consulta a release estável mais recente no GitHub, baixa o pacote da plataforma e aplica a troca depois da confirmação do usuário.
 
 O contrato usa os ativos já publicados:
 

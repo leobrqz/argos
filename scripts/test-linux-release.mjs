@@ -71,7 +71,7 @@ async function main() {
     const port = await freePort()
     server = spawn(path.join(portable, 'argos-server'), [], {
       cwd: portable,
-      env: { ...process.env, HOME: temp, XDG_DATA_HOME: path.join(temp, 'xdg'), PORT: String(port), HOST: '127.0.0.1', ARGOS_FILE_MODE: '1', ARGOS_DISABLE_UPDATE: '1' },
+      env: { ...process.env, HOME: temp, XDG_DATA_HOME: path.join(temp, 'xdg'), PORT: String(port), HOST: '127.0.0.1', ARGOS_DISABLE_UPDATE: '1' },
       stdio: 'ignore',
     })
     await waitForHealth(port, server)
@@ -79,7 +79,7 @@ async function main() {
     const page = await fetch(base)
     if (!page.ok || !(await page.text()).includes('<div id="root">')) fail('Interface local não foi servida pelo pacote.')
     const connection = await (await fetch(`${base}/api/connection`)).json()
-    if (connection.connected) fail('Modo de arquivo informou sessão conectada.')
+    if (connection.connected) fail('O modo ao vivo informou sessão conectada sem um perfil de navegador.')
     const imported = await fetch(`${base}/api/archive/snapshots`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ handle: 'smokelinux', followers: ['alice', 'bob'], following: ['carol'], sourceFiles: ['smoke descartável'] }),
@@ -89,9 +89,12 @@ async function main() {
     const historyBody = await history.json()
     if (!history.ok || historyBody.handle !== 'smokelinux' || historyBody.series?.length !== 1 || historyBody.series[0].followers !== 2) fail('Histórico não refletiu a importação sintética.')
     const scan = await fetch(`${base}/api/scan`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'smokelinux' }) })
-    if (scan.ok) fail('Modo de arquivo aceitou uma varredura online.')
+    const scanBody = await scan.json().catch(() => null)
+    if (scan.status !== 401 || scanBody?.error?.code !== 'no_session') {
+      fail(`O modo ao vivo não pediu uma sessão do navegador: HTTP ${scan.status} ${JSON.stringify(scanBody)}.`)
+    }
     if (!fs.existsSync(path.join(temp, 'xdg', 'argos', 'data', 'argos.db'))) fail('O servidor não gravou dados no caminho XDG padrão fora do pacote.')
-    console.log(JSON.stringify({ ok: true, version: manifest.version, platform: 'linux-x64', checks: ['CLI', 'UI', 'API health', 'importação sintética', 'histórico', 'scan bloqueado'] }, null, 2))
+    console.log(JSON.stringify({ ok: true, version: manifest.version, platform: 'linux-x64', checks: ['CLI', 'UI', 'API health', 'importação sintética', 'histórico', 'scan exige sessão'] }, null, 2))
   } finally {
     if (server?.pid && server.exitCode === null) {
       const exited = new Promise((resolve) => server.once('exit', resolve))

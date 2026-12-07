@@ -1,7 +1,7 @@
 const BOOLEAN_FLAGS = new Set([
   'json', 'quiet', 'no-color', 'color', 'yes', 'wait', 'no-wait', 'save', 'no-save',
   'private', 'public', 'disabled', 'enabled', 'all', 'alerted-only', 'communities',
-  'help', 'version', 'debug', 'required', 'headless', 'runs', 'clear-items',
+  'help', 'version', 'debug', 'required', 'headless', 'runs', 'clear-items', 'with-deps',
 ])
 
 const REPEATABLE_FLAGS = new Set(['item', 'handle', 'account', 'event', 'weekday', 'weekdays'])

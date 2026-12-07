@@ -1,8 +1,9 @@
-export type ConnectionSource = 'firefox' | 'manual'
+export type ConnectionSource = 'firefox' | 'chrome' | 'manual'
 
 export type ConnectionStatus = {
   connected: boolean
   source: ConnectionSource | null
+  browserName: string | null
   expiresAt: number | null
   cookieCount: number
   message: string
@@ -91,10 +92,10 @@ export function detectConnection(): Promise<ConnectionStatus> {
   return apiRequest<ConnectionStatus>('/api/connection/detect', { method: 'POST' }, 20000)
 }
 
-export function saveManualConnection(cookieOrSessionId: string, csrfToken = ''): Promise<ConnectionStatus> {
+export function saveManualConnection(cookieOrSessionId: string, csrfToken = '', browser: 'firefox' | 'chrome' = 'firefox'): Promise<ConnectionStatus> {
   return apiRequest<ConnectionStatus>('/api/connection/manual', {
     method: 'POST',
-    body: JSON.stringify({ cookie: cookieOrSessionId, csrfToken }),
+    body: JSON.stringify({ cookie: cookieOrSessionId, csrfToken, browser }),
   }, 15000)
 }
 

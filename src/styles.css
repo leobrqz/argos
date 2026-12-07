@@ -1756,7 +1756,7 @@ a { color: inherit; }
 }
 .handle-input:focus-within { border-color: #a7aaa7; box-shadow: 0 0 0 3px rgba(24, 24, 27, .05); }
 .handle-input > span { color: var(--muted); font-size: 13px; }
-.handle-input input { width: 100%; border: 0; outline: 0; background: transparent; color: var(--ink); font-size: 13px; }
+.handle-input input, .handle-input select { width: 100%; border: 0; outline: 0; background: transparent; color: var(--ink); font-size: 13px; }
 .handle-input input::placeholder { color: var(--muted-2); }
 .field-hint { margin: 7px 0 18px; color: var(--muted); font-size: 11.5px; line-height: 1.5; }
 .field-validation { margin: -10px 0 14px; color: var(--negative); font-size: 11px; line-height: 1.45; }

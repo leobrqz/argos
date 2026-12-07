@@ -1,6 +1,7 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
-import { firefox } from 'playwright'
+import { chromium, firefox } from 'playwright'
 import {
   PAGE_SIZE,
   ScanError,
@@ -11,8 +12,10 @@ import {
 } from './scan-core.mjs'
 import { DATA_DIR } from './paths.mjs'
 
-const PROFILE_DIR = path.join(DATA_DIR, 'playwright-profile')
-const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:159.0) Gecko/20100101 Firefox/159.0'
+const FIREFOX_PROFILE_DIR = path.join(DATA_DIR, 'playwright-profile')
+const CHROME_PROFILE_DIR = path.join(DATA_DIR, 'playwright-profile-chrome')
+const FIREFOX_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:159.0) Gecko/20100101 Firefox/159.0'
+const CHROME_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 const APP_ID = '936619743392459'
 
 function emit(onProgress, stage, followers, following, message) {
@@ -106,7 +109,7 @@ async function fetchConnectionsPage(page, userId, kind, maxId, { onWait } = {}) 
       throw new ScanError('private_account', 'Este perfil é privado. A conta conectada precisa seguir esse perfil para ver as listas.')
     }
     if (sessionProblem) {
-      throw new ScanError('session_expired', 'Sua sessão do Instagram expirou. Entre novamente pelo Firefox e repita a verificação.')
+      throw new ScanError('session_expired', 'Sua sessão do Instagram expirou. Entre novamente pelo Firefox ou Chrome e repita a verificação.')
     }
     if (rateLimited && attempt < 3) {
       const waitMs = attempt * 20000
@@ -137,13 +140,57 @@ async function readProfileCounts(page) {
   }).catch(() => ({ followers: null, following: null }))
 }
 
-export async function scanInstagram({ username, limit, cookies, onProgress, signal, headless = process.env.ARGOS_HEADLESS !== '0' && process.env.FIO_HEADLESS !== '0' }) {
-  if (!cookies?.some((cookie) => cookie.name === 'sessionid')) {
-    throw new ScanError('no_session', 'Nenhuma sessão do Instagram foi encontrada. Entre no Instagram pelo Firefox e tente de novo.')
+function copyFileIfExists(source, target) {
+  try {
+    if (!fs.existsSync(source)) return false
+    fs.mkdirSync(path.dirname(target), { recursive: true })
+    fs.copyFileSync(source, target)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function prepareChromeProfile(profile) {
+  if (!profile?.userDataRoot || !profile?.profilePath || !profile?.profileDirectory) {
+    throw new ScanError('browser_missing', 'O perfil do Chrome não está disponível para a verificação. Use uma sessão manual ou o Firefox.')
+  }
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'argos-chrome-profile-'))
+  const targetProfile = path.join(root, profile.profileDirectory)
+  fs.mkdirSync(targetProfile, { recursive: true })
+  copyFileIfExists(path.join(profile.userDataRoot, 'Local State'), path.join(root, 'Local State'))
+  let copiedCookies = false
+  for (const name of ['Network/Cookies', 'Network/Cookies-wal', 'Network/Cookies-shm', 'Network/Cookies-journal', 'Preferences', 'Secure Preferences']) {
+    const copied = copyFileIfExists(path.join(profile.profilePath, name), path.join(targetProfile, name))
+    if (name === 'Network/Cookies') copiedCookies = copied
+  }
+  if (!copiedCookies) {
+    fs.rmSync(root, { recursive: true, force: true })
+    throw new ScanError('browser_missing', 'Não consegui copiar os cookies do Chrome. Feche o Chrome e tente novamente, ou use uma sessão manual.')
+  }
+  return root
+}
+
+export async function scanInstagram({ username, limit, cookies, browser = 'firefox', profile = null, onProgress, signal, headless = process.env.ARGOS_HEADLESS !== '0' && process.env.FIO_HEADLESS !== '0' }) {
+  const hasCookies = Boolean(cookies?.some((cookie) => cookie.name === 'sessionid'))
+  const useChromeProfile = browser === 'chrome' && !hasCookies && Boolean(profile)
+  if (!hasCookies && !useChromeProfile) {
+    throw new ScanError('no_session', 'Nenhuma sessão do Instagram foi encontrada. Entre no Instagram pelo Firefox ou Chrome e tente de novo.')
   }
   if (signal?.aborted) throw new ScanError('scan_aborted', 'Verificação cancelada.')
 
-  fs.mkdirSync(PROFILE_DIR, { recursive: true })
+  const selectedBrowser = browser === 'chrome' ? 'chrome' : 'firefox'
+  let profileDir = selectedBrowser === 'chrome' ? CHROME_PROFILE_DIR : FIREFOX_PROFILE_DIR
+  let profileTempDir = null
+  if (useChromeProfile) {
+    if (!profile.executablePath) {
+      throw new ScanError('browser_missing', 'O Chrome usa proteção de cookies que exige o navegador instalado. Instale o Chrome ou use uma sessão manual.')
+    }
+    profileTempDir = prepareChromeProfile(profile)
+    profileDir = profileTempDir
+  } else {
+    fs.mkdirSync(profileDir, { recursive: true })
+  }
   let context
   let onAbort = null
   const startedAt = Date.now()
@@ -151,15 +198,24 @@ export async function scanInstagram({ username, limit, cookies, onProgress, sign
   try {
     emit(onProgress, 'profile', 0, 0, 'Abrindo o perfil no Instagram…')
     try {
-      context = await firefox.launchPersistentContext(PROFILE_DIR, {
+      const engine = selectedBrowser === 'chrome' ? chromium : firefox
+      context = await engine.launchPersistentContext(profileDir, {
         headless,
         locale: 'en-US',
-        userAgent: USER_AGENT,
+        userAgent: selectedBrowser === 'chrome' ? CHROME_USER_AGENT : FIREFOX_USER_AGENT,
         viewport: { width: 1440, height: 1000 },
-        firefoxUserPrefs: { 'dom.webdriver.enabled': false },
+        ...(selectedBrowser === 'chrome'
+          ? {
+              ...(useChromeProfile && profile.executablePath ? { executablePath: profile.executablePath } : {}),
+              args: [
+                '--disable-blink-features=AutomationControlled',
+                ...(useChromeProfile ? [`--profile-directory=${profile.profileDirectory}`] : []),
+              ],
+            }
+          : { firefoxUserPrefs: { 'dom.webdriver.enabled': false } }),
       })
     } catch {
-      throw new ScanError('browser_missing', 'Não consegui abrir o navegador de verificação. Rode "npx playwright install firefox" e tente novamente.')
+      throw new ScanError('browser_missing', 'Não consegui abrir o navegador de verificação. Rode "argos setup" para instalar Firefox e Chromium e tente novamente; no Linux, instale as dependências do Playwright se necessário.')
     }
 
     onAbort = () => { try { context?.close() } catch { /* context may already be closed */ } }
@@ -172,7 +228,7 @@ export async function scanInstagram({ username, limit, cookies, onProgress, sign
     await context.addInitScript(() => {
       Object.defineProperty(navigator, 'webdriver', { get: () => undefined })
     })
-    await context.addCookies(cookies)
+    if (!useChromeProfile) await context.addCookies(cookies)
     await context.route('**/*', (route) => {
       const type = route.request().resourceType()
       if (type === 'image' || type === 'media' || type === 'font') return route.abort()
@@ -194,7 +250,7 @@ export async function scanInstagram({ username, limit, cookies, onProgress, sign
     if (!profileUser) {
       const loginVisible = await page.locator('input[name="username"]').count().catch(() => 0)
       if (loginVisible > 0 || page.url().includes('/accounts/login')) {
-        throw new ScanError('session_expired', 'Sua sessão do Instagram expirou. Entre novamente pelo Firefox e repita a verificação.')
+        throw new ScanError('session_expired', 'Sua sessão do Instagram expirou. Entre novamente pelo Firefox ou Chrome e repita a verificação.')
       }
 
       const bodyText = await page.locator('body').innerText().catch(() => '')
@@ -217,7 +273,7 @@ export async function scanInstagram({ username, limit, cookies, onProgress, sign
     if (!profileUser) {
       const bodyText = await page.locator('body').innerText().catch(() => '')
       if (/entrar|log in|sign up|criar nova conta/i.test(bodyText) && !/seguidores|followers|seguindo|following/i.test(bodyText)) {
-        throw new ScanError('session_expired', 'Sua sessão do Instagram expirou. Entre novamente pelo Firefox e repita a verificação.')
+        throw new ScanError('session_expired', 'Sua sessão do Instagram expirou. Entre novamente pelo Firefox ou Chrome e repita a verificação.')
       }
       throw new ScanError('profile_not_found', 'Não encontrei esse perfil no Instagram. Confira o @ ou o link.')
     }
@@ -306,5 +362,8 @@ export async function scanInstagram({ username, limit, cookies, onProgress, sign
   } finally {
     if (onAbort) signal?.removeEventListener('abort', onAbort)
     try { await context?.close() } catch { /* the browser may already be closed */ }
+    if (profileTempDir) {
+      try { fs.rmSync(profileTempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }) } catch { /* o temporário pode ficar para a próxima limpeza */ }
+    }
   }
 }

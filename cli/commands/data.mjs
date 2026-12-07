@@ -265,7 +265,7 @@ export const dataCommands = {
       const cookie = stringFlag(ctx.flags, 'cookie') || stringFlag(ctx.flags, 'sessionid')
       const csrf = stringFlag(ctx.flags, 'csrf') || stringFlag(ctx.flags, 'csrf-token')
       if (!cookie) throw new CliError('Informe --cookie <sessionid> ou --sessionid <sessionid>.')
-      const connection = await ctx.client.post('/api/connection/manual', { cookie, csrfToken: csrf })
+      const connection = await ctx.client.post('/api/connection/manual', { cookie, csrfToken: csrf, browser: stringFlag(ctx.flags, 'browser', 'firefox') })
       ctx.emit(connection, `Sessão manual salva. ${connection.message}`)
       return
     }
@@ -696,8 +696,9 @@ export const dataCommands = {
     if (!fs.existsSync(cli)) {
       throw new CliError('Playwright não encontrado no pacote. Rode npm install neste checkout.', { code: 'missing_package_file' })
     }
-    if (!ctx.json && !ctx.quiet) process.stdout.write('Instalando o Firefox usado pelo Playwright…\n')
-    await runForeground(cli, ['install', 'firefox'])
+    const withDeps = booleanFlag(ctx.flags, 'with-deps') && process.platform === 'linux'
+    if (!ctx.json && !ctx.quiet) process.stdout.write(withDeps ? 'Instalando Firefox, Chromium e as dependências do Playwright…\n' : 'Instalando Firefox e Chromium usados pelo Playwright…\n')
+    await runForeground(cli, withDeps ? ['install', '--with-deps', 'firefox', 'chromium'] : ['install', 'firefox', 'chromium'])
   },
 
   async open(ctx) {

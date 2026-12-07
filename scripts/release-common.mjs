@@ -100,13 +100,12 @@ export function linuxNodeRuntime(version = process.versions.node) {
 
 export function linuxPortableWrapper(entry) {
   return [
-    '#!/usr/bin/env bash',
-    'set -euo pipefail',
-    'ARGOS_HOME="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"',
-    'export ARGOS_FILE_MODE=1',
+    '#!/bin/sh',
+    'set -eu',
+    'ARGOS_HOME=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)',
     'export ARGOS_DATA_DIR="${ARGOS_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/argos/data}"',
     'NODE="$ARGOS_HOME/app/runtime/node"',
-    'if [[ ! -x "$NODE" ]]; then',
+    'if [ ! -x "$NODE" ]; then',
     '  echo "Pacote do Argos incompleto. Extraia a release novamente." >&2',
     '  exit 6',
     'fi',

@@ -1,6 +1,6 @@
 # Argos em container
 
-O Compose executa o painel e a API em modo arquivo para importar, consultar e fazer backup do arquivo local. Não inclui navegador ou perfis e desativa a leitura de perfis Firefox, entrada de sessões manuais, varreduras ao vivo e agendamento de varreduras. O modo é opt-in por `ARGOS_FILE_MODE=1`; fora do Compose o fluxo normal permanece disponível.
+O Compose executa o painel e a API em modo arquivo para importar, consultar e fazer backup do arquivo local. Não inclui navegador ou perfis e desativa a leitura de perfis Firefox, entrada de sessões manuais, varreduras ao vivo e agendamento de varreduras. O modo é opt-in por `ARGOS_FILE_MODE=1`; fora do Compose o fluxo normal permanece disponível, inclusive no pacote Linux portátil, que suporta Firefox e Chrome/Chromium.
 
 ```sh
 docker compose up --build -d

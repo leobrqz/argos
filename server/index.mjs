@@ -14,7 +14,7 @@ import { radarPayload } from './radar-core.mjs'
 import { createRuleEngine } from './rule-engine.mjs'
 import { createUpdateService, registerUpdateRoutes } from './update-service.mjs'
 import { DATA_DIR } from './paths.mjs'
-import { findFirefoxSession } from './firefox-session.mjs'
+import { findBrowserSession } from './browser-session.mjs'
 import {
   clearManualSession,
   loadManualSession,
@@ -66,7 +66,7 @@ function resolveSession() {
   if (FILE_MODE) return null
   const manual = loadManualSession()
   if (manual) return manualSessionToCookies(manual)
-  return findFirefoxSession()
+  return findBrowserSession()
 }
 
 function connectionPayload(session) {
@@ -74,19 +74,22 @@ function connectionPayload(session) {
     return {
       connected: false,
       source: null,
+      browserName: null,
       expiresAt: null,
       cookieCount: 0,
-      message: 'Nenhuma sessão do Instagram encontrada. Entre no Instagram pelo Firefox ou informe o sessionid manualmente.',
+      message: 'Nenhuma sessão do Instagram encontrada. Entre no Instagram pelo Firefox ou Chrome, ou informe o sessionid manualmente.',
     }
   }
+  const browserName = session.browserName ?? (session.source === 'firefox' ? 'Firefox' : session.source === 'chrome' ? 'Chrome' : null)
   return {
     connected: true,
     source: session.source,
+    browserName,
     expiresAt: session.expiresAt ?? null,
     cookieCount: session.cookies.length,
-    message: session.source === 'firefox'
-      ? 'Sessão encontrada no Firefox deste computador.'
-      : 'Sessão manual salva neste computador.',
+    message: session.source === 'manual'
+      ? 'Sessão manual salva neste computador.'
+      : `Sessão encontrada no ${browserName ?? 'navegador'} deste computador.`,
   }
 }
 
@@ -99,7 +102,7 @@ function readConnection() {
       source: null,
       expiresAt: null,
       cookieCount: 0,
-      message: 'Não consegui ler a sessão do Firefox. Feche o navegador e tente novamente, ou informe o sessionid manualmente.',
+      message: 'Não consegui ler a sessão dos navegadores. Feche o Firefox ou o Chrome e tente novamente, ou informe o sessionid manualmente.',
     }
   }
 }
@@ -117,7 +120,7 @@ function publicJob(job) {
   }
 }
 
-function createJob({ username, limit, cookies }) {
+function createJob({ username, limit, cookies, browser, profile }) {
   const id = crypto.randomUUID()
   const job = {
     id,
@@ -139,6 +142,8 @@ function createJob({ username, limit, cookies }) {
     username,
     limit,
     cookies,
+    browser,
+    profile,
     signal: controller.signal,
     onProgress: (progress) => { job.progress = progress },
   }).then((result) => {
@@ -190,11 +195,11 @@ function startScheduledScan({ username, limit }) {
     session = null
   }
   if (!session) {
-    const error = new Error('Nenhuma sessão do Instagram encontrada. Entre no Instagram pelo Firefox e tente de novo.')
+    const error = new Error('Nenhuma sessão do Instagram encontrada. Entre no Instagram pelo Firefox ou Chrome e tente de novo.')
     error.code = 'no_session'
     throw error
   }
-  const job = createJob({ username, limit, cookies: session.cookies })
+  const job = createJob({ username, limit, cookies: session.cookies, browser: session.browser, profile: session.profile })
   return job.promise.then(() => job)
 }
 
@@ -232,7 +237,7 @@ app.post('/api/connection/manual', (request, response) => {
     return response.status(409).json({ error: { code: 'file_mode', message: 'Sessões estão desativadas no modo arquivo.' } })
   }
   const body = request.body ?? {}
-  const parsed = parseManualInput(body.cookie ?? body.sessionId, body.csrfToken)
+  const parsed = parseManualInput(body.cookie ?? body.sessionId, body.csrfToken, body.browser)
   if (!parsed) {
     return response.status(400).json({
       error: { code: 'invalid_session', message: 'Informe um sessionid válido do Instagram.' },
@@ -274,11 +279,11 @@ app.post('/api/scan', (request, response) => {
   }
   if (!session) {
     return response.status(401).json({
-      error: { code: 'no_session', message: 'Nenhuma sessão do Instagram encontrada. Entre no Instagram pelo Firefox e tente de novo.' },
+      error: { code: 'no_session', message: 'Nenhuma sessão do Instagram encontrada. Entre no Instagram pelo Firefox ou Chrome e tente de novo.' },
     })
   }
 
-  const job = createJob({ username, limit, cookies: session.cookies })
+  const job = createJob({ username, limit, cookies: session.cookies, browser: session.browser, profile: session.profile })
   return response.status(202).json({ jobId: job.id, job: publicJob(job) })
 })
 

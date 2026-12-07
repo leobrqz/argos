@@ -52,10 +52,11 @@ describe('release helpers', () => {
     expect(text.endsWith('\r\n')).toBe(true)
   })
 
-  it('generates Linux wrappers in archive-only mode with a data fallback', () => {
+  it('generates Linux wrappers with live scans and a data fallback', () => {
     const text = linuxPortableWrapper('cli/argos.mjs')
-    expect(text).toContain('#!/usr/bin/env bash')
-    expect(text).toContain('export ARGOS_FILE_MODE=1')
+    expect(text).toContain('#!/bin/sh')
+    expect(text).not.toContain('ARGOS_FILE_MODE')
+    expect(text).not.toContain('BASH_SOURCE')
     expect(text).toContain('ARGOS_DATA_DIR="${ARGOS_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/argos/data}"')
     expect(text).toContain('exec "$NODE" "$ARGOS_HOME/app/cli/argos.mjs" "$@"')
   })

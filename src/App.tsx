@@ -101,6 +101,7 @@ const initialProgress: ScanProgress = { stage: 'starting', followers: 0, followi
 const initialConnection: ConnectionStatus = {
   connected: false,
   source: null,
+  browserName: null,
   expiresAt: null,
   cookieCount: 0,
   message: 'Procurando uma sessão do Instagram neste computador…',
@@ -415,7 +416,7 @@ function ScanDialog({
           {!connection.connected && (
             <div className="session-callout">
               <span className="session-callout__icon"><WifiOff size={16} /></span>
-              <div><strong>Conecte sua sessão do Instagram</strong><p>O Argos usa o login já aberto no seu Firefox, sem sair deste computador.</p></div>
+              <div><strong>Conecte sua sessão do Instagram</strong><p>O Argos usa o login já aberto no seu Firefox ou Chrome, sem sair deste computador.</p></div>
               <button className="button button--outline button--small" onClick={onOpenConnection}><PlugZap size={14} /> Conectar</button>
             </div>
           )}
@@ -443,7 +444,7 @@ function ScanDialog({
           )}
           <details className="inline-help">
             <summary><CircleHelp size={15} /> Como a verificação funciona?</summary>
-            <p>O Argos abre o perfil em um navegador local, usando a sessão do Instagram do seu Firefox. Ele pagina as listas de seguidores e seguindo, salva tudo neste computador e compara com a verificação anterior. Nada é publicado e nenhuma ação é feita no perfil.</p>
+            <p>O Argos abre o perfil em um navegador local, usando a sessão do Instagram do seu Firefox ou Chrome. Ele pagina as listas de seguidores e seguindo, salva tudo neste computador e compara com a verificação anterior. Nada é publicado e nenhuma ação é feita no perfil.</p>
           </details>
         </div>
         <div className="dialog-footer">
@@ -470,18 +471,20 @@ function ConnectionDialog({
   busy: boolean
   error: string
   onDetect: () => void
-  onSaveManual: (value: string, csrfToken: string) => void
+  onSaveManual: (value: string, csrfToken: string, browser: 'firefox' | 'chrome') => void
   onClearManual: () => void
 }) {
   const [manualOpen, setManualOpen] = useState(false)
   const [sessionInput, setSessionInput] = useState('')
   const [csrfToken, setCsrfToken] = useState('')
+  const [manualBrowser, setManualBrowser] = useState<'firefox' | 'chrome'>('firefox')
   const dialogRef = useDialogFocus(isOpen)
   useEffect(() => {
     if (isOpen) {
       setManualOpen(false)
       setSessionInput('')
       setCsrfToken('')
+      setManualBrowser('firefox')
     }
   }, [isOpen])
   if (!isOpen) return null
@@ -499,18 +502,18 @@ function ConnectionDialog({
             <div>
               <strong>{connection.connected ? 'Sessão pronta' : 'Sessão não encontrada'}</strong>
               <p>{connection.message}</p>
-              {connection.connected && <small>{connection.source === 'firefox' ? `Lida do Firefox · expira em ${formatExpiry(connection.expiresAt)}` : 'Sessão manual salva · sem data de expiração'}</small>}
+              {connection.connected && <small>{connection.source === 'manual' ? `Sessão manual salva (${connection.browserName ?? 'Firefox'}) · sem data de expiração` : `Lida do ${connection.browserName ?? (connection.source === 'firefox' ? 'Firefox' : 'Chrome')} · expira em ${formatExpiry(connection.expiresAt)}`}</small>}
             </div>
           </div>
           <div className="connection-actions">
-            <button className="button button--primary button--small" onClick={onDetect} disabled={busy}>{busy ? <span className="spinner" /> : <RefreshCw size={14} />} Verificar o Firefox de novo</button>
+            <button className="button button--primary button--small" onClick={onDetect} disabled={busy}>{busy ? <span className="spinner" /> : <RefreshCw size={14} />} Verificar navegadores de novo</button>
             {connection.source === 'manual' && <button className="button button--quiet button--small" onClick={onClearManual} disabled={busy}>Remover sessão manual</button>}
           </div>
           <div className="connection-steps">
             <h3>Como conectar</h3>
             <ol>
-              <li><span>1</span><p>Abra o <strong>instagram.com no Firefox</strong> e confirme que você está logado.</p></li>
-              <li><span>2</span><p>Volte aqui e clique em <strong>Verificar o Firefox de novo</strong>. O Argos lê o cookie de sessão local.</p></li>
+              <li><span>1</span><p>Abra o <strong>instagram.com no Firefox ou Chrome</strong> e confirme que você está logado.</p></li>
+              <li><span>2</span><p>Volte aqui e clique em <strong>Verificar navegadores de novo</strong>. O Argos lê o cookie de sessão local do Firefox ou do Chrome/Chromium.</p></li>
               <li><span>3</span><p>Se preferir, cole o <strong>sessionid</strong> manualmente abaixo.</p></li>
             </ol>
           </div>
@@ -521,8 +524,10 @@ function ConnectionDialog({
               <div className="handle-input"><KeyRound size={14} /><input id="manual-cookie" type="password" value={sessionInput} onChange={(event) => setSessionInput(event.target.value)} placeholder="sessionid=... ou só o valor" autoComplete="off" disabled={busy} /></div>
               <label className="field-label" htmlFor="manual-csrf">csrftoken <span>opcional</span></label>
               <div className="handle-input"><KeyRound size={14} /><input id="manual-csrf" value={csrfToken} onChange={(event) => setCsrfToken(event.target.value)} placeholder="token do cookie" autoComplete="off" disabled={busy} /></div>
+              <label className="field-label" htmlFor="manual-browser">Navegador da verificação</label>
+              <div className="handle-input"><PlugZap size={14} /><select id="manual-browser" value={manualBrowser} onChange={(event) => setManualBrowser(event.target.value === 'chrome' ? 'chrome' : 'firefox')} disabled={busy}><option value="firefox">Firefox</option><option value="chrome">Chrome/Chromium</option></select></div>
               <p className="field-hint">Fica salvo só em <code>data/session.json</code>, neste computador. Você pode apagar quando quiser.</p>
-              <button className="button button--outline button--small" onClick={() => onSaveManual(sessionInput, csrfToken)} disabled={busy || !sessionInput.trim()}>Salvar sessão manual</button>
+              <button className="button button--outline button--small" onClick={() => onSaveManual(sessionInput, csrfToken, manualBrowser)} disabled={busy || !sessionInput.trim()}>Salvar sessão manual</button>
             </div>
           )}
           {error && <div className="inline-error" role="alert"><Info size={15} />{error}</div>}
@@ -555,7 +560,7 @@ function HelpDialog({
         <div className="dialog-content">
           <div className="connection-steps">
             <ol>
-              <li><span>1</span><p>Mantenha a sessão do Instagram ativa no <strong>Firefox</strong>. O Argos lê o cookie local, só neste computador.</p></li>
+              <li><span>1</span><p>Mantenha a sessão do Instagram ativa no <strong>Firefox ou Chrome</strong>. O Argos lê o cookie local, só neste computador.</p></li>
               <li><span>2</span><p>Informe um <strong>@ ou link de perfil público</strong> e escolha o limite por lista.</p></li>
               <li><span>3</span><p>As listas são salvas neste computador e comparadas com a <strong>verificação anterior</strong>. Nada é publicado.</p></li>
             </ol>
@@ -1422,7 +1427,7 @@ export default function App() {
   }
 
   const markSessionProblem = (message: string) => {
-    setConnection({ connected: false, source: null, expiresAt: null, cookieCount: 0, message })
+    setConnection({ connected: false, source: null, browserName: null, expiresAt: null, cookieCount: 0, message })
   }
 
   const beginScan = () => {
@@ -1534,7 +1539,7 @@ export default function App() {
     void refreshConnection()
   }
 
-  const handleSaveManual = async (value: string, csrfToken: string) => {
+  const handleSaveManual = async (value: string, csrfToken: string, browser: 'firefox' | 'chrome') => {
     if (!value.trim()) {
       setConnectionError('Cole o sessionid ou o cookie do Instagram.')
       return
@@ -1542,7 +1547,7 @@ export default function App() {
     setConnectionBusy(true)
     setConnectionError('')
     try {
-      setConnection(await saveManualConnection(value, csrfToken))
+      setConnection(await saveManualConnection(value, csrfToken, browser))
       setNotice({ kind: 'success', message: 'Sessão manual salva neste computador.' })
     } catch (error) {
       setConnectionError(error instanceof ApiError ? error.message : 'Não consegui salvar esta sessão. Confira o valor e tente de novo.')
@@ -1556,7 +1561,7 @@ export default function App() {
     setConnectionError('')
     try {
       setConnection(await clearManualConnection())
-      setNotice({ kind: 'info', message: 'Sessão manual removida. O Argos voltou a procurar a sessão do Firefox.' })
+      setNotice({ kind: 'info', message: 'Sessão manual removida. O Argos voltou a procurar a sessão do Firefox ou Chrome.' })
     } catch (error) {
       setConnectionError(error instanceof ApiError ? error.message : 'Não consegui remover a sessão manual.')
     } finally {

@@ -10,7 +10,7 @@ Cada release publica cinco arquivos:
 
 - `Argos-Windows-x64.zip` — pacote portátil. Extraia em uma pasta com permissão de escrita e rode `argos setup` / `argos serve`.
 - `Argos-Setup-x64.exe` — instalador sem admin. Instala em `%LOCALAPPDATA%\Argos`, adiciona `%LOCALAPPDATA%\Argos\bin` ao Path do usuário e cria `argos`, `argos-server` e `uninstall.ps1`.
-- `Argos-Linux-x64.tar.gz` — pacote portátil para Linux x86-64, com Node.js 24 x64. Os wrappers iniciam em modo de arquivo local, sem ler sessões do navegador nem executar verificações online.
+- `Argos-Linux-x64.tar.gz` — pacote portátil para Linux x86-64, com Node.js 24 x64. Suporta verificações ao vivo com a sessão do Firefox ou Chrome/Chromium local, além de dados importados.
 - `argos-release.json` — versão, runtime Node, plataforma, nome, tamanho e SHA-256 de cada artefato; o atualizador usa esse manifesto.
 - `SHA256SUMS.txt` — inventário SHA-256 dos três pacotes acima.
 
@@ -22,7 +22,7 @@ Os nomes são fixos para que os links `releases/latest/download/...` continuem v
 %LOCALAPPDATA%\Argos\
   app\                 código, dist, node_modules de produção e runtime\node.exe
   bin\                 argos.cmd e argos-server.cmd (entram no Path)
-  data\                argos.db, session.json, playwright-profile, agent-inbox
+  data\                argos.db, session.json, playwright-profile, playwright-profile-chrome, agent-inbox
   uninstall.ps1
   install.log
 ```
@@ -30,9 +30,9 @@ Os nomes são fixos para que os links `releases/latest/download/...` continuem v
 - `app\` é substituído em upgrades. `data\` é preservado.
 - `ARGOS_DATA_DIR` sobrescreve a pasta de dados. O wrapper só define o padrão quando a variável não existe.
 - O servidor e o receptor de webhooks usam `ARGOS_DATA_DIR`; a CLI fala com a API e não abre outro banco.
-- `argos setup` instala o Firefox do Playwright no cache do usuário.
+- `argos setup` instala Firefox e Chromium do Playwright no cache do usuário; no Linux, `--with-deps` instala as bibliotecas de sistema.
 - `argos serve` inicia a API/interface; `argos open` abre o painel.
-- Para migrar o histórico de um checkout para a instalação, feche os dois servidores e copie `data/argos.db` (e, se quiser, `data/session.json` e `data/playwright-profile`) para `%LOCALAPPDATA%\Argos\data`. Também é possível apontar `ARGOS_DATA_DIR` para a pasta antiga.
+- Para migrar o histórico de um checkout para a instalação, feche os dois servidores e copie `data/argos.db` (e, se quiser, `data/session.json`, `data/playwright-profile` e `data/playwright-profile-chrome`) para `%LOCALAPPDATA%\Argos\data`. Também é possível apontar `ARGOS_DATA_DIR` para a pasta antiga.
 - Para desinstalar sem apagar dados: `powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Argos\uninstall.ps1"`. Use `-PurgeData` para apagar também `data\`.
 
 O instalador não usa admin, não altera o Path de sistema e não assina o `.exe` com Authenticode. O Windows pode mostrar SmartScreen na primeira execução; confira o SHA-256 publicado.
@@ -48,7 +48,7 @@ O contrato usa os ativos já publicados:
 - O nome do pacote é fixo por plataforma: `Argos-Windows-x64.zip` (`win32-x64`) ou `Argos-Linux-x64.tar.gz` (`linux-x64`).
 - O download confere tamanho e SHA-256 antes de extrair. O `app/` novo é validado por `package.json`, `server/index.mjs`, `dist/index.html` e o runtime incluído.
 
-O staging fica em `<raiz>/.updates`, fora de `data/`. A aplicação substitui somente `app/` e reinicia o servidor; `data/argos.db`, `session.json` e `playwright-profile` não são tocados. Se `ARGOS_DATA_DIR` apontar para dentro de `app/`, o updater recusa a aplicação para não apagar dados.
+O staging fica em `<raiz>/.updates`, fora de `data/`. A aplicação substitui somente `app/` e reinicia o servidor; `data/argos.db`, `session.json`, `playwright-profile` e `playwright-profile-chrome` não são tocados. Se `ARGOS_DATA_DIR` apontar para dentro de `app/`, o updater recusa a aplicação para não apagar dados.
 
 Modos:
 
@@ -90,7 +90,7 @@ Para validar sem sobrescrever ativos que já estejam em `dist/`, use uma pasta d
 6. gera manifesto e checksums para os três pacotes;
 7. roda o smoke Windows: extrai o ZIP, executa a CLI portátil, instala em uma pasta temporária com Path de teste, inicia a API em uma porta livre, verifica `/api/health` e roda o desinstalador.
 
-O tarball Linux usa `./argos serve` e `./argos open`; os dados ficam em `$XDG_DATA_HOME/argos/data` ou `~/.local/share/argos/data`, salvo quando `ARGOS_DATA_DIR` já está definido. O pacote roda em modo de arquivo: ele não acessa sessões do navegador nem inicia verificações online. Execute a validação funcional do tarball em um contêiner Linux x86-64 descartável, sem rede e montando apenas `dist/` e o script de smoke:
+O tarball Linux usa `./argos setup` para baixar Firefox e Chromium do Playwright, `./argos serve` para iniciar e `./argos open` para abrir o painel. Se faltarem bibliotecas do sistema, `./argos setup --with-deps` instala as dependências (pode pedir sudo). As verificações ao vivo usam o perfil padrão, Snap ou Flatpak do Firefox/Chrome, ou uma sessão manual. Os dados ficam em `$XDG_DATA_HOME/argos/data` ou `~/.local/share/argos/data`, salvo quando `ARGOS_DATA_DIR` já está definido. Execute a validação funcional do tarball em um contêiner Linux x86-64 descartável, sem rede e montando apenas `dist/` e o script de smoke:
 
 ```sh
 docker run --rm --network none \
@@ -160,12 +160,12 @@ Se uma publicação falhar depois do draft, rode o comando de novo: o draft é r
 
 - [ ] `npm test` e `npm run build` passaram.
 - [ ] `npm run release:build` gerou os cinco artefatos e o smoke Windows passou.
-- [ ] O smoke Linux em contêiner sem rede passou com importação e histórico sintéticos.
+- [ ] O smoke Linux em contêiner sem rede passou com importação, histórico e exigência de sessão para varredura ao vivo.
 - [ ] `gh auth status` está autenticado.
 - [ ] `SHA256SUMS.txt` confere com os três pacotes e o manifesto baixados.
 - [ ] `argos-release.json` contém `platform`, `name`, `bytes` e `sha256` para cada pacote; o ZIP/tarball abre e contém `app/package.json` com a versão da tag.
 - [ ] O painel abre, `/api/update` responde e o modo detectado corresponde à instalação (instalado, portátil ou desenvolvimento).
-- [ ] Os pacotes não contêm dados, `session.json`, `playwright-profile`, `node_modules` de desenvolvimento, `.git` ou segredos; o runtime Linux mantém a licença Node e permissões POSIX dos wrappers.
+- [ ] Os pacotes não contêm dados, `session.json`, `playwright-profile`, `playwright-profile-chrome`, `node_modules` de desenvolvimento, `.git` ou segredos; o runtime Linux mantém a licença Node e permissões POSIX dos wrappers.
 - [ ] O instalador foi testado em uma pasta temporária e não adicionou duplicata ao Path.
 - [ ] A versão em `package.json` é maior que a última release.
 - [ ] A tag aponta para o commit enviado em `main`.

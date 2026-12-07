@@ -50,8 +50,8 @@ const COMMANDS = {
     usage: 'argos connection <status|detect|manual|clear>',
     subcommands: {
       status: 'Mostra a sessão atual',
-      detect: 'Revalida a sessão do Firefox',
-      manual: 'Salva sessionId/csrf manualmente (--cookie, --csrf)',
+      detect: 'Revalida a sessão do Firefox ou Chrome',
+      manual: 'Salva sessionId/csrf manualmente (--cookie, --csrf, --browser firefox|chrome)',
       clear: 'Remove a sessão manual',
     },
     details: [
@@ -195,9 +195,12 @@ const COMMANDS = {
     run: dataCommands.serve,
   },
   setup: {
-    summary: 'Instala o Firefox usado pelo Playwright',
-    usage: 'argos setup',
-    details: ['Baixa o navegador para o cache do Playwright; rode uma vez após instalar o Argos.'],
+    summary: 'Instala Firefox e Chromium usados pelo Playwright',
+    usage: 'argos setup [--with-deps]',
+    details: [
+      'Baixa os navegadores para o cache do Playwright; rode uma vez após instalar o Argos.',
+      'No Linux, --with-deps instala as bibliotecas de sistema necessárias (pode pedir sudo).',
+    ],
     run: dataCommands.setup,
   },
   alerts: {

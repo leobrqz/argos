@@ -57,6 +57,8 @@ function writePortableReadme(portableRoot) {
     '3. Inicie o servidor com: argos serve',
     '4. Em outro terminal, abra o painel com: argos open',
     '',
+    'O argos setup instala Firefox e Chromium usados pelo Playwright.',
+    'As verificações usam a sessão do Firefox ou Chrome deste computador, ou uma sessão manual.',
     'O comando argos sai desta pasta e usa o Node incluído em app\\runtime.',
     'Os dados ficam em data\\ dentro desta pasta (ou em ARGOS_DATA_DIR, se definido).',
     'Para instalar no menu Iniciar/Path, use Argos-Setup-x64.exe.',
@@ -118,8 +120,10 @@ async function buildLinuxPortable(staging, appRoot) {
   fs.chmodSync(path.join(portableRoot, 'argos-server'), 0o755)
   fs.writeFileSync(path.join(portableRoot, 'LEIA-ME.txt'), [
     'Argos — pacote portátil Linux x86-64', '',
-    'Extraia o arquivo e rode ./argos serve.',
-    'Em outro terminal, rode ./argos open para abrir o painel.',
+    'Extraia o arquivo e rode ./argos setup uma vez para baixar Firefox e Chromium do Playwright.',
+    'No Linux, ./argos setup --with-deps instala também as bibliotecas de sistema (pode pedir sudo).',
+    'Depois rode ./argos serve e, em outro terminal, ./argos open.',
+    'As verificações ao vivo usam a sessão do Firefox ou Chrome deste computador, ou uma sessão manual no painel.',
     'Os dados ficam em XDG_DATA_HOME/argos/data ou ~/.local/share/argos/data (ou em ARGOS_DATA_DIR, se definido).',
     'O pacote inclui o runtime Node.js 24 x64.', '',
   ].join('\n'), 'utf8')

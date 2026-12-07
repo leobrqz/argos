@@ -35,7 +35,7 @@ A release publica `Argos-Setup-x64.exe` e `Argos-Windows-x64.zip`.
 
 - O instalador não pede admin: instala em `%LOCALAPPDATA%\Argos`, adiciona `%LOCALAPPDATA%\Argos\bin` ao Path do usuário e cria `argos` e `argos-server`.
 - O ZIP portátil inclui `argos.cmd` e `argos-server.cmd`; extraia em uma pasta com permissão de escrita.
-- Depois de instalar, abra um terminal novo e rode `argos setup` uma vez para baixar o Firefox do Playwright.
+- Depois de instalar, abra um terminal novo e rode `argos setup` uma vez para baixar Firefox e Chromium do Playwright.
 
 ```powershell
 argos setup
@@ -43,6 +43,8 @@ argos serve
 # em outro terminal
 argos open
 ```
+
+No Linux, rode `./argos setup` (e `./argos setup --with-deps` se faltarem bibliotecas do sistema) antes de `./argos serve`. As verificações usam a sessão do Firefox ou Chrome/Chromium, ou uma sessão manual.
 
 O detalhamento do instalador, build e publicação está em [docs/RELEASING.md](docs/RELEASING.md).
 
@@ -104,7 +106,7 @@ argos setup
 argos open
 ```
 
-`status` mostra sessão, tamanho do arquivo, favoritos, alertas, radar, regras, casos, varreduras e webhooks. `doctor` separa o que é obrigatório (API, sessão e arquivo) do que é opcional (receptor local e webhooks ativos). `serve` inicia a API/interface em primeiro plano; `setup` instala o Firefox do Playwright; `open` abre o painel.
+`status` mostra sessão, tamanho do arquivo, favoritos, alertas, radar, regras, casos, varreduras e webhooks. `doctor` separa o que é obrigatório (API, sessão e arquivo) do que é opcional (receptor local e webhooks ativos). `serve` inicia a API/interface em primeiro plano; `setup` instala Firefox e Chromium do Playwright; `open` abre o painel.
 
 ### Sessão do Instagram
 
@@ -115,7 +117,7 @@ argos connection manual --cookie "$SESSIONID" --csrf "$CSRF"
 argos connection clear
 ```
 
-A sessão manual fica em `data/session.json`. A detecção usa o Firefox do usuário via Playwright.
+A sessão manual fica em `data/session.json`. A detecção usa o Firefox ou Chrome/Chromium do usuário via Playwright; `--browser chrome` faz a verificação usar o Chromium e `--browser firefox` (padrão) usa o Firefox.
 
 ### Verificações
 
@@ -456,7 +458,7 @@ argos connection status
 argos connection detect
 ```
 
-Se continuar desconectada, abra a interface e reconecte o Firefox ou use `connection manual`.
+Se continuar desconectada, abra a interface e reconecte o Firefox ou Chrome ou use `connection manual`.
 
 **Tabela desalinhada**
 

@@ -17,10 +17,39 @@ const WANTED_COOKIES = [
   'urlgen',
 ]
 
-function profilesRoot() {
-  if (process.platform === 'win32') return path.join(process.env.APPDATA ?? '', 'Mozilla', 'Firefox', 'Profiles')
-  if (process.platform === 'darwin') return path.join(os.homedir(), 'Library', 'Application Support', 'Firefox', 'Profiles')
-  return path.join(os.homedir(), '.mozilla', 'firefox')
+export function firefoxProfileRoots({ platform = process.platform, home = os.homedir(), env = process.env } = {}) {
+  const roots = []
+  if (platform === 'win32') {
+    const appData = env.APPDATA || path.join(home, 'AppData', 'Roaming')
+    roots.push(path.join(appData, 'Mozilla', 'Firefox', 'Profiles'))
+  } else if (platform === 'darwin') {
+    roots.push(path.join(home, 'Library', 'Application Support', 'Firefox', 'Profiles'))
+  } else {
+    roots.push(path.join(home, '.mozilla', 'firefox'))
+    if (env.SNAP_USER_COMMON) roots.push(path.join(env.SNAP_USER_COMMON, '.mozilla', 'firefox'))
+    roots.push(path.join(home, 'snap', 'firefox', 'common', '.mozilla', 'firefox'))
+    roots.push(path.join(home, '.var', 'app', 'org.mozilla.firefox', '.mozilla', 'firefox'))
+    if (env.XDG_DATA_HOME) roots.push(path.join(env.XDG_DATA_HOME, 'mozilla', 'firefox'))
+  }
+  return [...new Set(roots.filter(Boolean))]
+}
+
+export function profilesIniPaths(root, home = os.homedir()) {
+  const file = path.join(root, 'profiles.ini')
+  if (!fs.existsSync(file)) return []
+  try {
+    const text = fs.readFileSync(file, 'utf8')
+    const paths = []
+    for (const match of text.matchAll(/^Path=(.+)$/gm)) {
+      const value = match[1].trim()
+      if (!value) continue
+      const expanded = value.startsWith('~/') ? path.join(home, value.slice(2)) : value
+      paths.push(path.isAbsolute(expanded) ? expanded : path.join(root, expanded))
+    }
+    return [...new Set(paths)]
+  } catch {
+    return []
+  }
 }
 
 function sqliteCandidates(profilePath) {
@@ -95,17 +124,26 @@ function toPlaywrightCookies(rows) {
       ...(entry.expiry > 0 ? { expires: Math.floor(entry.expiry / 1000) } : {}),
     })),
     expiresAt: session.expiry > 0 ? session.expiry : null,
+    lastAccessed: session.lastAccessed ?? 0,
   }
 }
 
-export function findFirefoxSession() {
-  const root = profilesRoot()
-  if (!root || !fs.existsSync(root)) return null
+export function findFirefoxSession({ platform = process.platform, home = os.homedir(), env = process.env } = {}) {
+  const profiles = new Set()
+  for (const root of firefoxProfileRoots({ platform, home, env })) {
+    if (!fs.existsSync(root)) continue
+    try {
+      for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+        if (entry.isDirectory()) profiles.add(path.join(root, entry.name))
+      }
+    } catch {
+      // Another Firefox root may still be readable.
+    }
+    for (const profilePath of profilesIniPaths(root, home)) profiles.add(profilePath)
+  }
 
   let best = null
-  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue
-    const profilePath = path.join(root, entry.name)
+  for (const profilePath of profiles) {
     const cookieFile = path.join(profilePath, 'cookies.sqlite')
     if (!fs.existsSync(cookieFile)) continue
 
@@ -114,7 +152,7 @@ export function findFirefoxSession() {
       const result = toPlaywrightCookies(rows)
       if (!result) continue
       if (!best || (result.expiresAt ?? 0) > (best.expiresAt ?? 0)) {
-        best = { ...result, source: 'firefox', profileName: entry.name }
+        best = { ...result, source: 'firefox', browser: 'firefox', browserName: 'Firefox', profileName: path.basename(profilePath) }
       }
     } catch {
       // Another profile may still be readable.

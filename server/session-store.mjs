@@ -6,7 +6,7 @@ const SESSION_FILE = path.join(DATA_DIR, 'session.json')
 
 const COOKIE_NAMES = ['sessionid', 'csrftoken', 'ds_user_id']
 
-export function parseManualInput(rawValue, csrfToken = '') {
+export function parseManualInput(rawValue, csrfToken = '', browser = 'firefox') {
   const raw = String(rawValue ?? '').trim()
   if (!raw) return null
 
@@ -29,7 +29,8 @@ export function parseManualInput(rawValue, csrfToken = '') {
   const sessionId = parsed.get('sessionid')
   if (!sessionId || sessionId.length < 20) return null
 
-  const session = { sessionId, savedAt: Date.now(), source: 'manual' }
+  const selectedBrowser = browser === 'chrome' ? 'chrome' : 'firefox'
+  const session = { sessionId, savedAt: Date.now(), source: 'manual', browser: selectedBrowser }
   if (parsed.get('csrftoken')) session.csrfToken = parsed.get('csrftoken')
   if (parsed.get('ds_user_id')) session.dsUserId = parsed.get('ds_user_id')
   return session
@@ -37,6 +38,7 @@ export function parseManualInput(rawValue, csrfToken = '') {
 
 export function manualSessionToCookies(session) {
   if (!session?.sessionId) return null
+  const browser = session.browser === 'chrome' ? 'chrome' : 'firefox'
   const values = new Map([
     ['sessionid', session.sessionId],
     ['csrftoken', session.csrfToken],
@@ -55,7 +57,14 @@ export function manualSessionToCookies(session) {
       sameSite: 'Lax',
     }]
   })
-  return { source: 'manual', cookies, expiresAt: null }
+  return {
+    source: 'manual',
+    browser,
+    browserName: browser === 'chrome' ? 'Chrome/Chromium' : 'Firefox',
+    cookies,
+    expiresAt: null,
+    lastAccessed: Number(session.savedAt) || 0,
+  }
 }
 
 export function loadManualSession() {

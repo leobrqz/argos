@@ -15,8 +15,9 @@
 
 ## What it does
 
-Argos is a local-first OSINT workspace for mapping public Instagram audiences. It reads followers and following lists using the session already open in your Firefox, stores every verification in a local SQLite archive, and shows exactly what changed between scans.
+Argos is a local-first OSINT workspace for mapping public Instagram audiences. It reads followers and following lists using the session already open in your Firefox or Chrome/Chromium, stores every verification in a local SQLite archive, and shows exactly what changed between scans.
 
+- Read sessions from Firefox and Chrome/Chromium, including Snap and Flatpak profiles on Linux.
 - Track multiple profiles, favorites and archived profiles.
 - See additions, removals and mutual changes in a global activity feed.
 - Explore a force-directed relationship graph with communities and proximity scoring.
@@ -42,7 +43,7 @@ Everything stays on the machine. There is no cloud account, no remote database a
 Open a new terminal after installation:
 
 ```powershell
-argos setup   # downloads the Firefox build used by Playwright
+argos setup   # downloads Firefox and Chromium used by Playwright
 argos serve   # starts the local API and web interface
 # in another terminal
 argos open
@@ -56,7 +57,7 @@ Data is stored in `data\argos.db` inside the checkout, or in `%LOCALAPPDATA%\Arg
 
 Argos checks the official GitHub release after startup and every six hours. When a newer version exists, the sidebar shows **Atualizações** with the release notes; downloading and installing always require your confirmation.
 
-The updater downloads `Argos-Windows-x64.zip` or `Argos-Linux-x64.tar.gz`, validates the size and SHA-256 from `argos-release.json`, extracts the new `app/` and replaces only that folder. `data/` (SQLite archive, manual session and Playwright profile) is never touched. On Windows, the installed and portable packages restart the local server automatically; on Linux, the portable package does the same. Development checkouts, Docker and file mode show the release link for a manual update instead. The check only reads public release metadata; no archive data is sent to GitHub.
+The updater downloads `Argos-Windows-x64.zip` or `Argos-Linux-x64.tar.gz`, validates the size and SHA-256 from `argos-release.json`, extracts the new `app/` and replaces only that folder. `data/` (SQLite archive, manual session and Playwright profiles) is never touched. On Windows, the installed and portable packages restart the local server automatically; on Linux, the portable package does the same. Development checkouts, Docker and file mode show the release link for a manual update instead. The check only reads public release metadata; no archive data is sent to GitHub.
 
 **v1.2.0 is the first release with the updater.** Versions up to v1.1.0 must be updated manually once; from v1.2.0 onward, future releases can update in place. Set `ARGOS_DISABLE_UPDATE=1` to skip update checks entirely.
 
@@ -66,7 +67,7 @@ Requires Node.js 24 or later.
 
 ```powershell
 npm ci
-npm run setup
+npm run setup   # downloads Firefox and Chromium used by Playwright
 npm run dev
 ```
 
@@ -74,7 +75,11 @@ The API starts at `http://127.0.0.1:8787` and Vite serves the interface at `http
 
 ### Linux portable package
 
-See [`docs/RELEASING.md`](docs/RELEASING.md) for the Linux x86-64 portable package and run instructions.
+Download `Argos-Linux-x64.tar.gz`, extract it to a writable folder and run `./argos setup` once to install Firefox and Chromium for Playwright. Then start the server with `./argos serve` and open the panel with `./argos open`.
+
+Live scans use the Instagram session from Firefox or Chrome/Chromium on the machine — including standard, Snap and Flatpak profiles — or a manual session saved in the panel. If Playwright reports missing system libraries, run `./argos setup --with-deps` (it may ask for sudo).
+
+See [`docs/RELEASING.md`](docs/RELEASING.md) for the package details.
 
 ### Docker
 

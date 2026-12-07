@@ -32,6 +32,31 @@ function normalizeList(value) {
   return [...handles].sort((a, b) => a.localeCompare(b))
 }
 
+function normalizeOfficialExportSourceFiles(value) {
+  if (!Array.isArray(value) || value.length < 2 || value.length > 20) {
+    throw new Error('A exportação oficial precisa dos arquivos de seguidores e seguindo.')
+  }
+  const names = value.map((name) => typeof name === 'string' ? name : '')
+  const uniqueNames = new Set(names.map((name) => name.toLowerCase()))
+  if (names.some((name) => !/^(followers|following)(?:_\d+)?\.json$/i.test(name)) || uniqueNames.size !== names.length) {
+    throw new Error('A lista de arquivos da exportação oficial é inválida ou contém repetidos.')
+  }
+  for (const kind of ['followers', 'following']) {
+    const indices = names.filter((name) => name.toLowerCase().startsWith(kind))
+      .map((name) => name.match(/_(\d+)\.json$/i)?.[1] ?? null)
+    if (!indices.length || (indices.includes(null) && indices.length > 1)) {
+      throw new Error(`A exportação oficial está sem arquivos válidos de ${kind}.`)
+    }
+    if (!indices.includes(null)) {
+      const sorted = indices.map(Number).sort((a, b) => a - b)
+      if (sorted[0] !== 1 || sorted.some((index, position) => index !== position + 1)) {
+        throw new Error(`As partes de ${kind} estão incompletas ou repetidas.`)
+      }
+    }
+  }
+  return names.map((name) => name.toLowerCase()).sort()
+}
+
 function toSet(value) {
   return new Set(Array.isArray(value) ? value : [])
 }
@@ -39,6 +64,10 @@ function toSet(value) {
 function makeSnapshotKey(handle, capturedAt, followers, following) {
   const content = JSON.stringify([handle, capturedAt, followers, following])
   return crypto.createHash('sha256').update(content).digest('hex')
+}
+
+function makeOfficialImportSnapshotKey(importKey) {
+  return crypto.createHash('sha256').update(JSON.stringify(['official-import-snapshot-v1', importKey])).digest('hex')
 }
 
 function parseJson(value, fallback) {
@@ -295,6 +324,7 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
       following = excluded.following
   `)
   const selectLists = db.prepare('SELECT snapshot_key, followers, following FROM lists WHERE snapshot_key = ?')
+  const selectSnapshotByKey = db.prepare('SELECT * FROM snapshots WHERE snapshot_key = ?')
   const selectFavorites = db.prepare('SELECT handle FROM favorites ORDER BY handle ASC')
   const insertFavorite = db.prepare('INSERT INTO favorites (handle, created_at) VALUES (?, ?) ON CONFLICT(handle) DO NOTHING')
   const deleteFavorite = db.prepare('DELETE FROM favorites WHERE handle = ?')
@@ -2077,9 +2107,20 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
     const sourceFiles = Array.isArray(data.sourceFiles)
       ? data.sourceFiles.filter((item) => typeof item === 'string').slice(0, 20)
       : []
+    const officialImportKey = data.officialExportImport === true
+      ? crypto.createHash('sha256').update(JSON.stringify([
+        'official-instagram-export-v1',
+        handle,
+        normalizeOfficialExportSourceFiles(data.sourceFiles),
+        followers,
+        following,
+      ])).digest('hex')
+      : null
     const previous = selectPrevious.get(handle)
     const capturedAt = Math.max(Date.now(), Number(previous?.captured_at ?? 0) + 1)
-    const snapshotKey = makeSnapshotKey(handle, capturedAt, followers, following)
+    const snapshotKey = officialImportKey
+      ? makeOfficialImportSnapshotKey(officialImportKey)
+      : makeSnapshotKey(handle, capturedAt, followers, following)
     const snapshot = {
       snapshotKey,
       accountHandle: handle,
@@ -2093,6 +2134,13 @@ export function createArchiveStore(file = DEFAULT_DB_FILE) {
 
     db.exec('BEGIN')
     try {
+      if (officialImportKey) {
+        const existing = selectSnapshotByKey.get(snapshotKey)
+        if (existing) {
+          db.exec('COMMIT')
+          return { ...rowToSnapshot(existing), importDuplicate: true }
+        }
+      }
       insertAccount.run(handle, capturedAt)
       insertSnapshot.run(
         snapshot.snapshotKey,

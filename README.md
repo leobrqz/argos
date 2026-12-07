@@ -62,6 +62,20 @@ npm run dev
 
 The API starts at `http://127.0.0.1:8787` and Vite serves the interface at `http://localhost:5173`.
 
+### Linux portable package
+
+See [`docs/RELEASING.md`](docs/RELEASING.md) for the Linux x86-64 portable package and run instructions.
+
+### Docker
+
+See [`docs/docker.md`](docs/docker.md) for the local Compose setup. It binds to host loopback and runs in file mode, with live scans disabled.
+
+## Importar dados da sua exportação do Instagram
+
+Na interface, abra **Dados e backup** e use **Importar exportação oficial do Instagram**. Selecione os arquivos JSON `followers.json` (ou todas as partes `followers_1.json`, `followers_2.json` etc.) e `following.json` (ou todas as partes `following_1.json`, `following_2.json` etc.) baixados na exportação da sua própria conta, informe o @ dono dos dados, confira a prévia e confirme. Selecione todas as partes de cada lista; o Argos detecta lacunas na sequência, mas o formato não permite identificar uma última parte omitida. O Argos normaliza os nomes e remove duplicados antes de salvar uma única verificação no histórico. Se a mesma importação for reenviada após uma resposta perdida, o Argos confere a origem e as listas e não cria outro registro.
+
+Essa importação não aceita ZIP nem arquivos de sessão. Os JSON são lidos localmente pela interface; não são enviados a serviços externos.
+
 ## CLI
 
 The Windows package includes the `argos` CLI. Common commands:

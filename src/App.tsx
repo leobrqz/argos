@@ -62,6 +62,7 @@ import {
   type SnapshotLists,
 } from './db'
 import { normalizeHandle } from './relationships'
+import { parseInstagramExportFiles, validateImportProfile } from './instagram-export'
 import { compareSnapshots } from './diff'
 import { GraphPage } from './GraphPage'
 import { SweepsPage } from './SweepsPage'
@@ -566,6 +567,7 @@ function DataDialog({
   onClose,
   onExport,
   onRestoreFile,
+  onImportExport,
   onRemove,
   activeHandle,
   snapshotCount,
@@ -576,6 +578,7 @@ function DataDialog({
   onClose: () => void
   onExport: () => void
   onRestoreFile: (file: File) => void
+  onImportExport: (handle: string, data: import('./relationships').ParsedRelationships) => Promise<void>
   onRemove: () => void
   activeHandle: string
   snapshotCount: number
@@ -583,8 +586,35 @@ function DataDialog({
   backupInputRef: React.RefObject<HTMLInputElement | null>
 }) {
   const [confirmRemove, setConfirmRemove] = useState(false)
+  const [exportFiles, setExportFiles] = useState<File[]>([])
+  const [exportData, setExportData] = useState<import('./relationships').ParsedRelationships | null>(null)
+  const [exportHandle, setExportHandle] = useState('')
+  const [exportError, setExportError] = useState('')
+  const [exportBusy, setExportBusy] = useState(false)
+  const exportSelectionVersion = useRef(0)
   const dialogRef = useDialogFocus(isOpen)
-  useEffect(() => { if (isOpen) setConfirmRemove(false) }, [isOpen])
+  const normalizedExportHandle = normalizeHandle(exportHandle)
+  useEffect(() => { if (isOpen) { setConfirmRemove(false); setExportFiles([]); setExportData(null); setExportHandle(''); setExportError('') } }, [isOpen])
+  const selectExportFiles = async (files: File[]) => {
+    const version = ++exportSelectionVersion.current
+    setExportFiles(files)
+    setExportData(null)
+    setExportError('')
+    if (!files.length) return
+    try {
+      const parsed = await parseInstagramExportFiles(files)
+      if (version === exportSelectionVersion.current) setExportData(parsed)
+    } catch (error) {
+      if (version === exportSelectionVersion.current) setExportError(error instanceof Error ? error.message : 'Não consegui ler estes arquivos.')
+    }
+  }
+  const importExport = async () => {
+    try {
+      if (!exportData) throw new Error('Selecione arquivos JSON válidos antes de continuar.')
+      if (exportBusy) throw new Error('Aguarde o fim da importação atual.')
+      await onImportExport(validateImportProfile(exportHandle), exportData)
+    } catch (error) { setExportError(error instanceof Error ? error.message : 'Não consegui importar esta exportação.') }
+  }
   if (!isOpen) return null
   return (
     <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
@@ -599,6 +629,17 @@ function DataDialog({
           <label className="backup-upload">
             <Archive size={17} /><span><strong>Restaurar um backup</strong><small>Adiciona ao histórico atual sem substituir os dados.</small></span><input ref={backupInputRef} type="file" accept=".json,application/json" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) onRestoreFile(file); event.target.value = '' }} /><span className="backup-upload__action">Escolher</span>
           </label>
+          <section className="instagram-import" aria-labelledby="instagram-import-title">
+            <h3 id="instagram-import-title">Importar exportação oficial do Instagram</h3>
+            <p>Selecione os JSON de seguidores e seguindo baixados da sua própria conta. Para listas divididas, selecione todas as partes (followers_1.json, followers_2.json etc.); o Argos aponta partes com lacunas.</p>
+            <label className="sweep-field"><span>Perfil dono dos dados</span><input value={exportHandle} onChange={(event) => setExportHandle(event.target.value)} placeholder="@seu_perfil" autoComplete="off" /></label>
+            {exportHandle.trim() && !normalizedExportHandle && <p className="form-error" role="alert">Digite um @ válido para identificar esta conta.</p>}
+            {!exportHandle.trim() && exportData && <p className="form-error" role="alert">Informe o @ dono dos dados para habilitar a confirmação.</p>}
+            <label className="backup-upload"><Archive size={17} /><span><strong>Arquivos JSON</strong><small>{exportFiles.length ? `${exportFiles.length} arquivo(s) selecionado(s)` : 'followers_1…N.json e following.json · até 25 MB cada'}</small></span><input type="file" accept=".json,application/json" multiple onChange={(event) => { void selectExportFiles(Array.from(event.target.files ?? [])); event.target.value = '' }} /><span className="backup-upload__action">Escolher</span></label>
+            {exportError && <p className="form-error" role="alert">{exportError}</p>}
+            {exportData && <p className="import-preview" role="status">Prévia de @{normalizedExportHandle ?? '…'} · {count(exportData.followers.length)} seguidores · {count(exportData.following.length)} seguindo. Duplicados removidos.</p>}
+            <button className="button button--primary" type="button" disabled={!exportData || !normalizedExportHandle || exportBusy} onClick={() => { setExportBusy(true); void importExport().finally(() => setExportBusy(false)) }}>{exportBusy ? 'Importando…' : 'Confirmar importação'}</button>
+          </section>
           {activeHandle && <div className="remove-profile-row"><div><strong>Apagar @{activeHandle}</strong><span>Remove este perfil e todas as verificações dele.</span></div>{confirmRemove ? <div className="confirm-actions"><button className="button button--quiet button--small" onClick={() => setConfirmRemove(false)}>Cancelar</button><button className="button button--danger button--small" onClick={onRemove}>Apagar histórico</button></div> : <button className="button button--quiet button--small" onClick={() => setConfirmRemove(true)}><Trash2 size={14} /> Apagar</button>}</div>}
         </div>
         <div className="dialog-footer"><div><button className="button button--quiet" onClick={onClose}>Fechar</button><button className="button button--primary" onClick={onExport}><Download size={15} /> Baixar backup</button></div></div>
@@ -1647,6 +1688,23 @@ export default function App() {
     }
   }
 
+  const handleImportExport = async (handle: string, data: import('./relationships').ParsedRelationships) => {
+    try {
+      const saved = await saveSnapshot(handle, data)
+      await reload()
+      setActiveHandle(handle)
+      setDataOpen(false)
+      setView('overview')
+      setNetworkSnapshotKey('')
+      setNotice(saved.importDuplicate
+        ? { kind: 'info', message: `Esta exportação de @${handle} já está no histórico; nenhum registro duplicado foi criado.` }
+        : { kind: 'success', message: `Exportação de @${handle} salva · ${count(data.followers.length)} seguidores e ${count(data.following.length)} seguindo.` })
+    } catch (error) {
+      setNotice({ kind: 'error', message: error instanceof Error ? error.message : 'Não consegui importar esta exportação.' })
+      throw error
+    }
+  }
+
   const handleRemoveAccount = async () => {
     if (!activeHandle) return
     const removedHandle = activeHandle
@@ -1772,7 +1830,7 @@ export default function App() {
       />
       <ConnectionDialog isOpen={connectionOpen} onClose={() => setConnectionOpen(false)} connection={connection} busy={connectionBusy} error={connectionError} onDetect={refreshConnection} onSaveManual={handleSaveManual} onClearManual={handleClearManual} />
       <HelpDialog isOpen={helpOpen} onClose={() => setHelpOpen(false)} onOpenConnection={openConnection} />
-      <DataDialog isOpen={dataOpen} onClose={() => setDataOpen(false)} onExport={handleExport} onRestoreFile={handleRestore} onRemove={handleRemoveAccount} activeHandle={activeHandle} snapshotCount={activeSnapshots.length} accountsCount={accounts.length} backupInputRef={restoreInputRef} />
+      <DataDialog isOpen={dataOpen} onClose={() => setDataOpen(false)} onExport={handleExport} onRestoreFile={handleRestore} onImportExport={handleImportExport} onRemove={handleRemoveAccount} activeHandle={activeHandle} snapshotCount={activeSnapshots.length} accountsCount={accounts.length} backupInputRef={restoreInputRef} />
       {restoreBusy && <div className="restore-overlay"><span className="spinner spinner--large" /><strong>Restaurando o backup…</strong><span>As verificações estão sendo adicionadas ao arquivo local.</span></div>}
     </div>
   )

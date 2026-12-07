@@ -24,6 +24,8 @@ import {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PORT = Number(process.env.PORT) || 8787
 const HOST = process.env.HOST || '127.0.0.1'
+// File mode is for local archive/import containers without browser or credentials.
+const FILE_MODE = process.env.ARGOS_FILE_MODE === '1'
 const JOB_TTL_MS = 30 * 60 * 1000
 const SCAN_TIMEOUT_MS = Number(process.env.ARGOS_SCAN_TIMEOUT_MS) || 15 * 60 * 1000
 
@@ -47,6 +49,7 @@ app.use((request, response, next) => {
 })
 
 function resolveSession() {
+  if (FILE_MODE) return null
   const manual = loadManualSession()
   if (manual) return manualSessionToCookies(manual)
   return findFirefoxSession()
@@ -156,6 +159,11 @@ function createJob({ username, limit, cookies }) {
 }
 
 function startScheduledScan({ username, limit }) {
+  if (FILE_MODE) {
+    const error = new Error('Verificações ao vivo estão desativadas no modo arquivo.')
+    error.code = 'file_mode'
+    throw error
+  }
   if (activeJobId) {
     const error = new Error('Já existe uma verificação em andamento. Aguarde ela terminar.')
     error.code = 'scan_busy'
@@ -201,10 +209,14 @@ app.get('/api/connection', (request, response) => {
 })
 
 app.post('/api/connection/detect', (request, response) => {
+  if (FILE_MODE) return response.json(connectionPayload(null))
   response.json(readConnection())
 })
 
 app.post('/api/connection/manual', (request, response) => {
+  if (FILE_MODE) {
+    return response.status(409).json({ error: { code: 'file_mode', message: 'Sessões estão desativadas no modo arquivo.' } })
+  }
   const body = request.body ?? {}
   const parsed = parseManualInput(body.cookie ?? body.sessionId, body.csrfToken)
   if (!parsed) {
@@ -217,11 +229,15 @@ app.post('/api/connection/manual', (request, response) => {
 })
 
 app.delete('/api/connection/manual', (request, response) => {
+  if (FILE_MODE) return response.json(connectionPayload(null))
   clearManualSession()
   response.json(readConnection())
 })
 
 app.post('/api/scan', (request, response) => {
+  if (FILE_MODE) {
+    return response.status(409).json({ error: { code: 'file_mode', message: 'Verificações ao vivo estão desativadas no modo arquivo.' } })
+  }
   if (activeJobId) {
     return response.status(409).json({
       error: { code: 'scan_busy', message: 'Já existe uma verificação em andamento. Aguarde ela terminar.' },
@@ -384,6 +400,9 @@ app.delete('/api/sweeps/:id', (request, response) => {
 })
 
 app.post('/api/sweeps/:id/run', (request, response) => {
+  if (FILE_MODE) {
+    return response.status(409).json({ error: { code: 'file_mode', message: 'Verificações ao vivo estão desativadas no modo arquivo.' } })
+  }
   try {
     const run = scheduler.runNow(request.params.id)
     return response.status(202).json(run)
@@ -830,7 +849,7 @@ const server = app.listen(PORT, HOST, () => {
     console.log('[argos] Modo desenvolvimento: abra a interface em http://localhost:5173')
   }
   archive.seedDefaultWebhooks()
-  scheduler.start()
+  if (!FILE_MODE) scheduler.start()
 })
 
 const shutdown = () => {

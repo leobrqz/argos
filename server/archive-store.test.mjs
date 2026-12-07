@@ -19,6 +19,41 @@ afterEach(() => {
 })
 
 describe('local archive store', () => {
+  it('deduplicates official export retries atomically by profile, files and normalized lists', () => {
+    const input = {
+      followers: ['Bia', 'ana', 'ana'],
+      following: ['Caio'],
+      sourceFiles: ['followers_1.json', 'following.json'],
+      officialExportImport: true,
+    }
+    const first = store.saveSnapshot('@My_Profile', input)
+    const retry = store.saveSnapshot('my_profile', { ...input, sourceFiles: [...input.sourceFiles].reverse() })
+
+    expect(retry).toMatchObject({ snapshotKey: first.snapshotKey, importDuplicate: true })
+    expect(store.loadAccountData().snapshots).toHaveLength(1)
+    expect(() => store.saveSnapshot('other_profile', { ...input, sourceFiles: ['followers_1.json', 'following_2.json'] })).toThrow(/partes.*incompletas/i)
+    expect(store.loadAccountData().snapshots).toHaveLength(1)
+  })
+
+  it('keeps official import idempotent after restoring a backup', () => {
+    const input = {
+      followers: ['Bia', 'ana'],
+      following: ['Caio'],
+      sourceFiles: ['followers_1.json', 'following.json'],
+      officialExportImport: true,
+    }
+    const first = store.saveSnapshot('my_profile', input)
+    const backup = store.createBackup()
+    store.close()
+    store = createArchiveStore(path.join(directory, 'restored.db'))
+
+    expect(store.restoreBackup(backup)).toBe(1)
+    const retry = store.saveSnapshot('my_profile', { ...input, sourceFiles: [...input.sourceFiles].reverse() })
+
+    expect(retry).toMatchObject({ snapshotKey: first.snapshotKey, importDuplicate: true })
+    expect(store.loadAccountData().snapshots).toHaveLength(1)
+  })
+
   it('saves normalized verifications with monotonic timestamps', () => {
     const first = store.saveSnapshot('@My_Profile', {
       followers: ['Bia', 'ana', 'ana', 'in valido', 42],

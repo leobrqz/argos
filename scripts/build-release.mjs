@@ -1,18 +1,24 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import crypto from 'node:crypto'
 import {
   DIST_DIR,
   RELEASE_FORMAT,
   ROOT,
+  extractTarXz,
   findCsc,
   formatBytes,
+  linuxNodeRuntime,
+  linuxPortableWrapper,
   nodeRuntime,
+  officialSha256,
   parseStableSemver,
   releaseContext,
   run,
   runNpm,
   sha256File,
+  tarGzipDirectory,
   writeChecksums,
   zipDirectory,
 } from './release-common.mjs'
@@ -23,6 +29,11 @@ const skipChecks = args.has('--skip-checks')
 const noSmoke = args.has('--no-smoke')
 const keepStaging = args.has('--keep-staging')
 const help = args.has('--help') || args.has('-h')
+const outputIndex = process.argv.indexOf('--output-dir')
+if (outputIndex >= 0 && (!process.argv[outputIndex + 1] || process.argv[outputIndex + 1].startsWith('--'))) {
+  throw new Error('--output-dir exige o caminho da pasta de artefatos.')
+}
+const outputDir = path.resolve(outputIndex >= 0 ? process.argv[outputIndex + 1] : DIST_DIR)
 
 function log(message = '') {
   process.stdout.write(`${message}\n`)
@@ -54,8 +65,69 @@ function writePortableReadme(portableRoot) {
   fs.writeFileSync(path.join(portableRoot, 'LEIA-ME.txt'), text, 'utf8')
 }
 
+async function downloadLinuxNode(destination) {
+  const runtime = linuxNodeRuntime()
+  log(`Baixando runtime oficial ${runtime.version} para Linux x64...`)
+  const [archiveResponse, sumsResponse] = await Promise.all([
+    fetch(runtime.url),
+    fetch(`https://nodejs.org/dist/${runtime.version}/SHASUMS256.txt`),
+  ])
+  if (!archiveResponse.ok) throw new Error(`Download do runtime Linux falhou: HTTP ${archiveResponse.status} (${runtime.url}).`)
+  if (!sumsResponse.ok) throw new Error(`SHA-256 oficial do runtime Linux indisponível: HTTP ${sumsResponse.status}.`)
+  const bytes = Buffer.from(await archiveResponse.arrayBuffer())
+  const filename = path.basename(runtime.url)
+  const expected = officialSha256(await sumsResponse.text(), filename)
+  if (!expected || sha256FileBytes(bytes) !== expected) throw new Error('SHA-256 do runtime Linux não confere com o arquivo oficial SHASUMS256.txt.')
+  fs.writeFileSync(destination, bytes)
+  return runtime
+}
+
+function sha256FileBytes(bytes) {
+  return crypto.createHash('sha256').update(bytes).digest('hex')
+}
+
+async function buildLinuxPortable(staging, appRoot) {
+  const portableRoot = path.join(staging, 'linux-portable')
+  const linuxApp = path.join(portableRoot, 'app')
+  fs.mkdirSync(linuxApp, { recursive: true })
+  for (const entry of ['bin', 'cli', 'server']) {
+    copyTree(path.join(ROOT, entry), path.join(linuxApp, entry), (sourcePath) => !/\.test\.[cm]?js$/i.test(sourcePath))
+  }
+  copyTree(path.join(appRoot, 'dist'), path.join(linuxApp, 'dist'))
+  copyTree(path.join(appRoot, 'node_modules'), path.join(linuxApp, 'node_modules'))
+  fs.mkdirSync(path.join(linuxApp, 'scripts'), { recursive: true })
+  fs.copyFileSync(path.join(ROOT, 'scripts', 'agent-webhook-receiver.mjs'), path.join(linuxApp, 'scripts', 'agent-webhook-receiver.mjs'))
+  for (const file of ['package.json', 'CLI.md', 'README.md', 'LICENSE']) {
+    fs.copyFileSync(path.join(ROOT, file), path.join(linuxApp, file))
+  }
+  fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(portableRoot, 'LICENSE'))
+
+  const runtimeDir = path.join(linuxApp, 'runtime')
+  fs.mkdirSync(runtimeDir, { recursive: true })
+  const archive = path.join(staging, 'node-linux-x64.tar.xz')
+  await downloadLinuxNode(archive)
+  const extracted = path.join(staging, 'node-linux')
+  extractTarXz(archive, extracted)
+  fs.copyFileSync(path.join(extracted, 'bin', 'node'), path.join(runtimeDir, 'node'))
+  fs.copyFileSync(path.join(extracted, 'LICENSE'), path.join(runtimeDir, 'LICENSE'))
+  fs.chmodSync(path.join(runtimeDir, 'node'), 0o755)
+
+  fs.writeFileSync(path.join(portableRoot, 'argos'), linuxPortableWrapper('cli/argos.mjs'), 'utf8')
+  fs.writeFileSync(path.join(portableRoot, 'argos-server'), linuxPortableWrapper('server/index.mjs'), 'utf8')
+  fs.chmodSync(path.join(portableRoot, 'argos'), 0o755)
+  fs.chmodSync(path.join(portableRoot, 'argos-server'), 0o755)
+  fs.writeFileSync(path.join(portableRoot, 'LEIA-ME.txt'), [
+    'Argos — pacote portátil Linux x86-64', '',
+    'Extraia o arquivo e rode ./argos serve.',
+    'Em outro terminal, rode ./argos open para abrir o painel.',
+    'Os dados ficam em XDG_DATA_HOME/argos/data ou ~/.local/share/argos/data (ou em ARGOS_DATA_DIR, se definido).',
+    'O pacote inclui o runtime Node.js 24 x64.', '',
+  ].join('\n'), 'utf8')
+  return portableRoot
+}
+
 async function build() {
-  const context = releaseContext()
+  const context = releaseContext(undefined, outputDir)
   parseStableSemver(context.version)
   const runtime = nodeRuntime()
   const csc = findCsc()
@@ -81,7 +153,8 @@ async function build() {
   const indexFile = path.join(DIST_DIR, 'index.html')
   if (!fs.existsSync(indexFile)) throw new Error('dist/index.html não existe. Rode npm run build antes.')
 
-  fs.rmSync(path.join(DIST_DIR, 'release-staging'), { recursive: true, force: true })
+  fs.mkdirSync(outputDir, { recursive: true })
+  fs.rmSync(path.join(outputDir, 'release-staging'), { recursive: true, force: true })
   const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'argos-release-'))
   log(`Staging: ${staging}`)
 
@@ -147,8 +220,11 @@ async function build() {
     fs.writeFileSync(path.join(portableRoot, 'argos-server.cmd'), wrapper('server\\index.mjs'), 'utf8')
     writePortableReadme(portableRoot)
 
-    log('\n[4/5] Gerando ZIP e instalador')
+    log('\n[4/5] Gerando pacotes portáteis e instalador')
+    const linuxPortable = await buildLinuxPortable(staging, appRoot)
     zipDirectory(portableRoot, context.portablePath)
+    fs.rmSync(context.linuxPortablePath, { force: true })
+    tarGzipDirectory(linuxPortable, context.linuxPortablePath, ['argos', 'argos-server', 'app/runtime/node'])
 
     const assemblyInfo = path.join(staging, 'AssemblyInfo.g.cs')
     const numericVersion = `${context.major}.${context.minor}.${context.patch}.0`
@@ -177,23 +253,31 @@ async function build() {
       version: context.version,
       tag: context.tag,
       builtAt: new Date().toISOString(),
-      node: runtime.version,
       platform: 'win32-x64',
-      artifacts: [context.portablePath, context.installerPath].map((file) => ({
+      platforms: ['win32-x64', 'linux-x64'],
+      node: runtime.version,
+      runtimes: { windows: runtime.version, linux: linuxNodeRuntime().version },
+      artifacts: [
+        { file: context.portablePath, platform: 'win32-x64' },
+        { file: context.installerPath, platform: 'win32-x64' },
+        { file: context.linuxPortablePath, platform: 'linux-x64' },
+      ].map(({ file, platform }) => ({
+        platform,
         name: path.basename(file),
         bytes: fs.statSync(file).size,
         sha256: sha256File(file),
       })),
     }
     fs.writeFileSync(context.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
-    const checksums = writeChecksums([context.portablePath, context.installerPath, context.manifestPath], context.checksumsPath)
+    const checksums = writeChecksums([context.portablePath, context.installerPath, context.linuxPortablePath, context.manifestPath], context.checksumsPath)
 
     if (!noSmoke) {
-      run(process.execPath, [path.join(ROOT, 'scripts', 'test-release-package.mjs'), '--release-dir', DIST_DIR])
+      run(process.execPath, [path.join(ROOT, 'scripts', 'test-release-package.mjs'), '--release-dir', outputDir])
     }
 
     log('')
     log(`Portátil:   ${context.portablePath} (${formatBytes(fs.statSync(context.portablePath).size)})`)
+    log(`Linux:      ${context.linuxPortablePath} (${formatBytes(fs.statSync(context.linuxPortablePath).size)})`)
     log(`Instalador: ${context.installerPath} (${formatBytes(fs.statSync(context.installerPath).size)})`)
     log(`Manifesto:  ${context.manifestPath}`)
     log(`Checksums:  ${context.checksumsPath}`)
@@ -208,7 +292,7 @@ async function build() {
 }
 
 if (help) {
-  log('Uso: node scripts/build-release.mjs [--validate-only] [--skip-checks] [--no-smoke] [--keep-staging]')
+  log('Uso: node scripts/build-release.mjs [--validate-only] [--skip-checks] [--no-smoke] [--keep-staging] [--output-dir <pasta>]')
   process.exit(0)
 }
 

@@ -5,6 +5,7 @@ export type ParsedRelationships = {
   truncated?: boolean
   limitedByInstagram?: boolean
   userId?: string
+  officialExportImport?: true
 }
 
 const reservedInstagramPaths = new Set([

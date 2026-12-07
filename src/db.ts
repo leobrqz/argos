@@ -18,6 +18,7 @@ export type Snapshot = {
   followingCount: number
   truncated?: boolean
   limitedByInstagram?: boolean
+  importDuplicate?: boolean
 }
 
 export type SnapshotLists = {

@@ -49,7 +49,7 @@ try {
   const origin = git(['rev-parse', 'origin/main'])
   if (head !== origin) fail('Envie o commit atual para origin/main antes de criar a tag.')
 
-  const assets = [context.portablePath, context.installerPath, context.manifestPath, context.checksumsPath]
+  const assets = [context.portablePath, context.installerPath, context.linuxPortablePath, context.manifestPath, context.checksumsPath]
   for (const asset of assets) requireArtifact(asset)
   const manifest = readJson(context.manifestPath)
   if (manifest.version !== context.version) fail(`O manifesto é da versão ${manifest.version}, mas package.json está em ${context.version}. Regenere os artefatos.`)
@@ -84,7 +84,7 @@ try {
   if (dryRun) {
     if (!localTag) console.log(`Plano: criar tag anotada ${context.tag}.`)
     if (!remoteTag) console.log(`Plano: enviar ${context.tag} para origin.`)
-    console.log('Plano: criar/retomar draft, enviar os quatro ativos, verificar e publicar.')
+    console.log('Plano: criar/retomar draft, enviar os cinco ativos, verificar e publicar.')
     console.log('Dry-run: nada foi alterado.')
     process.exit(0)
   }

@@ -1,0 +1,27 @@
+services:
+  argos:
+    build: .
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${ARGOS_PORT:-8788}:8787"
+    environment:
+      ARGOS_FILE_MODE: "1"
+      ARGOS_DATA_DIR: /app/data
+      HOST: 0.0.0.0
+      PORT: 8787
+    volumes:
+      - argos-data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    stop_grace_period: 5s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  argos-data:

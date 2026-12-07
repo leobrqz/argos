@@ -17,6 +17,11 @@ const CHROME_PROFILE_DIR = path.join(DATA_DIR, 'playwright-profile-chrome')
 const FIREFOX_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:159.0) Gecko/20100101 Firefox/159.0'
 const CHROME_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 const APP_ID = '936619743392459'
+const IN_CONTAINER = process.env.ARGOS_DOCKER === '1' || (process.platform !== 'win32' && fs.existsSync('/.dockerenv'))
+const CHROMIUM_ARGS = [
+  '--disable-blink-features=AutomationControlled',
+  ...(IN_CONTAINER ? ['--no-sandbox', '--disable-dev-shm-usage'] : []),
+]
 
 function emit(onProgress, stage, followers, following, message) {
   onProgress?.({ stage, followers, following, message })
@@ -208,7 +213,7 @@ export async function scanInstagram({ username, limit, cookies, browser = 'firef
           ? {
               ...(useChromeProfile && profile.executablePath ? { executablePath: profile.executablePath } : {}),
               args: [
-                '--disable-blink-features=AutomationControlled',
+                ...CHROMIUM_ARGS,
                 ...(useChromeProfile ? [`--profile-directory=${profile.profileDirectory}`] : []),
               ],
             }

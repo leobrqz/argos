@@ -6,15 +6,19 @@ services:
     ports:
       - "127.0.0.1:${ARGOS_PORT:-8788}:8787"
     environment:
-      ARGOS_FILE_MODE: "1"
+      ARGOS_DOCKER: "1"
       ARGOS_DATA_DIR: /app/data
       HOST: 0.0.0.0
       PORT: 8787
+      HOME: /tmp
+      TMPDIR: /tmp
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
     volumes:
       - argos-data:/app/data
     read_only: true
     tmpfs:
       - /tmp
+    shm_size: "1gb"
     stop_grace_period: 5s
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]

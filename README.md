@@ -19,7 +19,7 @@
 
 Argos is a local-first OSINT workspace for mapping public Instagram audiences. It reads followers and following lists using the Instagram session already open in Firefox or a Chrome-family browser, stores every verification in a local SQLite archive, and shows exactly what changed between scans.
 
-- Run live scans with Firefox or Chrome/Chromium sessions on Windows and Linux; macOS is supported from source.
+- Run live scans with Firefox or Chrome/Chromium sessions on Windows, Linux and Docker; macOS is supported from source.
 - Detect sessions from **Firefox**, **Chrome**, **Chromium**, **Edge**, **Brave**, **Vivaldi** and **Opera**, including Snap and Flatpak profiles on Linux.
 - Fall back to a manual `sessionid` when automatic detection is not possible, choosing Firefox or Chrome/Chromium for the scan.
 - Track multiple profiles, favorites and archived profiles.
@@ -89,7 +89,7 @@ The API starts at `http://127.0.0.1:8787` and Vite serves the interface at `http
 
 ### Docker
 
-See [`docs/docker.md`](docs/docker.md) for the local Compose setup. It binds to host loopback and runs in file mode, with live scans disabled. The container is managed by the image; use the portable packages for live scans.
+See [`docs/docker.md`](docs/docker.md) for the local Compose setup. The image includes Firefox and Chromium and supports live scans with a manual Instagram session; automatic host-profile detection is optional on Linux. The panel binds to host loopback. Updates are managed by rebuilding the image.
 
 ## Sessions and browsers
 
@@ -97,7 +97,7 @@ Argos reads cookies locally and never uploads them. The scan engine follows the 
 
 - **Firefox** sessions use Playwright Firefox and the `playwright-profile` folder.
 - **Chrome, Chromium, Edge, Brave, Vivaldi and Opera** sessions use Playwright Chromium and the `playwright-profile-chrome` folder.
-- **Manual sessions** let you choose Firefox or Chrome/Chromium in the connection dialog or with `argos connection manual --browser chrome`.
+- **Manual sessions** let you choose Firefox or Chrome/Chromium in the connection dialog or with `argos connection manual --browser chrome`; this is the default path inside Docker.
 
 On Windows, Chrome cookie decryption uses DPAPI/AES-GCM. On macOS it uses the Keychain, and on Linux it uses the keyring when available or the standard Chromium fallback. When Chrome uses App-Bound Encryption, Argos copies the selected profile to a temporary folder and launches the installed Chrome so the browser can unlock the session; if that is not possible, a manual session is still available.
 
@@ -107,7 +107,7 @@ Argos checks the official GitHub release after startup and every six hours. When
 
 The updater downloads `Argos-Windows-x64.zip` or `Argos-Linux-x64.tar.gz`, validates the size and SHA-256 from `argos-release.json`, extracts the new `app/` and replaces only that folder. `data/` (SQLite archive, manual session and Playwright profiles) is never touched. On Windows, the installed and portable packages restart the local server automatically; on Linux, the portable package does the same. Development checkouts, Docker and file mode show the release link for a manual update instead.
 
-**v1.2.0 introduced the updater.** Versions up to v1.1.0 must be updated manually once; from v1.2.0 onward, future releases can update in place. The current release is **v1.2.1**, which adds live scans on Linux and Chrome-family session support. After upgrading to v1.2.1, run `argos setup` again to download Chromium. Set `ARGOS_DISABLE_UPDATE=1` to skip update checks entirely.
+**v1.2.0 introduced the updater.** Versions up to v1.1.0 must be updated manually once; from v1.2.0 onward, future releases can update in place. The current release is **v1.2.2**, which adds live scans in Docker with a manual session and baked-in Firefox/Chromium. After upgrading from v1.2.0 or earlier, run `argos setup` again to download Chromium. Set `ARGOS_DISABLE_UPDATE=1` to skip update checks entirely.
 
 ## Import your Instagram export
 
@@ -166,7 +166,7 @@ See [`docs/RELEASING.md`](docs/RELEASING.md) for prerequisites, installer layout
 | `installer/` | Native Windows setup executable and uninstaller |
 | `public/` | App icons, manifest and static assets |
 | `docs/RELEASING.md` | Local build, installer and release procedure |
-| `docs/docker.md` | Docker Compose setup and file mode |
+| `docs/docker.md` | Docker Compose setup, live scans and file mode |
 | `CLI.md` | CLI reference and examples |
 | `AGENTS.md` | Repository conventions for contributors and AI agents |
 

@@ -226,6 +226,13 @@ O Argos publica um pacote Windows x64 com servidor, interface, CLI e runtime Nod
 - `ARGOS_DISABLE_UPDATE=1` desliga as consultas. `ARGOS_UPDATE_FEED` e `ARGOS_UPDATE_TEST=1` existem para testes locais do feed.
 - A v1.2.0 é a primeira release com o atualizador; versões até a v1.1.0 precisam ser atualizadas manualmente uma vez.
 
+## Docker
+
+- A imagem inclui Firefox e Chromium e roda em modo ao vivo; o `compose.yaml` usa `ARGOS_DOCKER=1` (updater desativado) e não monta perfis do host.
+- Sem perfil montado, use uma sessão manual no painel ou `argos connection manual --browser firefox|chrome`.
+- `ARGOS_FILE_MODE=1` volta ao modo arquivo, sem sessões, scans ou agendador.
+- Atualize o container com `docker compose up --build -d`; o Chromium recebe `--no-sandbox` e `--disable-dev-shm-usage` dentro do container.
+
 ## Interface
 
 Views: **Painel** (resumo, diff e gráficos), **Perfis** (+ **Arquivados**), **Grafo**, **Histórico**, **Atividade** (feed + insights), **Comparar**, **Alertas**, **Radar**, **Regras**, **Casos**, **Varreduras**, **Listas**. Diálogos: **Conexão**, **Dados e backup**, **Ajuda**. **Ctrl+K** abre a busca global.

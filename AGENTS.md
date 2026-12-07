@@ -224,7 +224,7 @@ O Argos publica um pacote Windows x64 com servidor, interface, CLI e runtime Nod
 - Modos: `installed` e `portable` aplicam no Windows; `portable` aplica no Linux (inclusive no pacote que roda em modo arquivo). `development`, `docker`, `file` (checkout) e `disabled` só mostram o link da release (ou nem consultam).
 - No Windows, o aplicador roda fora do job do servidor via CIM (`Win32_Process.Create`), espera o PID encerrar, troca `app/`, testa `/api/health` e faz rollback se a nova versão não responder.
 - `ARGOS_DISABLE_UPDATE=1` desliga as consultas. `ARGOS_UPDATE_FEED` e `ARGOS_UPDATE_TEST=1` existem para testes locais do feed.
-- Releases até a v1.1.0 não contêm o atualizador; a primeira release com o recurso precisa ser instalada manualmente uma vez.
+- A v1.2.0 é a primeira release com o atualizador; versões até a v1.1.0 precisam ser atualizadas manualmente uma vez.
 
 ## Interface
 

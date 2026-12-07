@@ -39,7 +39,7 @@ O instalador não usa admin, não altera o Path de sistema e não assina o `.exe
 
 ## Atualizações automáticas
 
-A partir da primeira release que contém o atualizador, o próprio Argos consulta a release estável mais recente no GitHub, baixa o pacote da plataforma e aplica a troca depois da confirmação do usuário. Releases até a **v1.1.0** foram publicadas antes desse recurso; instale a primeira release com updater manualmente uma vez.
+A partir da **v1.2.0**, o próprio Argos consulta a release estável mais recente no GitHub, baixa o pacote da plataforma e aplica a troca depois da confirmação do usuário. Versões até a v1.1.0 foram publicadas antes desse recurso e precisam ser atualizadas manualmente uma vez.
 
 O contrato usa os ativos já publicados:
 
@@ -120,11 +120,11 @@ Não existe GitHub Actions nem job remoto de build. O publish roda na sua máqui
 Pré-requisito: GitHub CLI autenticado (`gh auth status`).
 
 ```powershell
-# 1. edite package.json (ex.: 1.1.0), teste e envie
+# 1. edite package.json (ex.: 1.2.0), teste e envie
 npm test
 npm run build
 git add -A
-git commit -m "Prepara release 1.1.0"
+git commit -m "Prepara release 1.2.0"
 git push origin main
 
 # 2. gere e valide os artefatos locais
@@ -137,7 +137,7 @@ npm run release:publish
 Notas de release podem vir de um arquivo **fora do repositório**; sem arquivo, o `gh` gera as notas pelos commits:
 
 ```powershell
-npm run release:publish -- --notes-file 'C:\release-notes\argos-1.1.0.md'
+npm run release:publish -- --notes-file 'C:\release-notes\argos-1.2.0.md'
 ```
 
 `release:publish`:

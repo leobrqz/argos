@@ -58,7 +58,7 @@ Argos checks the official GitHub release after startup and every six hours. When
 
 The updater downloads `Argos-Windows-x64.zip` or `Argos-Linux-x64.tar.gz`, validates the size and SHA-256 from `argos-release.json`, extracts the new `app/` and replaces only that folder. `data/` (SQLite archive, manual session and Playwright profile) is never touched. On Windows, the installed and portable packages restart the local server automatically; on Linux, the portable package does the same. Development checkouts, Docker and file mode show the release link for a manual update instead. The check only reads public release metadata; no archive data is sent to GitHub.
 
-Releases up to **v1.1.0** were published before this feature existed, so the first release that contains the updater must be installed manually once. Set `ARGOS_DISABLE_UPDATE=1` to skip update checks entirely.
+**v1.2.0 is the first release with the updater.** Versions up to v1.1.0 must be updated manually once; from v1.2.0 onward, future releases can update in place. Set `ARGOS_DISABLE_UPDATE=1` to skip update checks entirely.
 
 ### From source
 

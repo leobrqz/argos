@@ -1,25 +1,6 @@
 # Argos em container
 
-O Compose executa o painel e a API com **Firefox e Chromium embutidos**. É possível importar dados, consultar o arquivo local e também fazer **verificações ao vivo** usando uma sessão manual do Instagram salva no painel.
-
-O container não tem acesso ao perfil do Firefox/Chrome do host por padrão. Isso é intencional: o perfil e as chaves de criptografia ficam fora do container. Para varrer ao vivo, conecte uma sessão manual:
-
-1. Abra o painel em `http://127.0.0.1:8788`.
-2. Abra **Conexão**.
-3. Clique em **Usar sessionid manualmente**.
-4. Cole o `sessionid` (e o `csrftoken`, se tiver), escolha **Firefox** ou **Chrome/Chromium** e salve.
-5. Rode a verificação normalmente.
-
-Também é possível salvar a sessão pela CLI:
-
-```sh
-docker compose exec argos node bin/argos.mjs connection manual \
-  --browser chrome \
-  --cookie "$SESSIONID" \
-  --csrf "$CSRF"
-```
-
-A sessão fica em `/app/data/session.json`, dentro do volume `argos-data`. O mesmo volume guarda o banco SQLite. Nunca compartilhe esse volume ou o `sessionid`.
+A imagem inclui Firefox e Chromium e roda em modo ao vivo. O container não acessa o perfil do navegador do host por padrão; use uma sessão manual ou monte um perfil Linux como somente leitura.
 
 ## Subir
 
@@ -27,13 +8,27 @@ A sessão fica em `/app/data/session.json`, dentro do volume `argos-data`. O mes
 docker compose up --build -d
 ```
 
-A interface fica em `http://127.0.0.1:8788`. Para mudar a porta publicada, defina `ARGOS_PORT` (por exemplo, `ARGOS_PORT=8789`). A porta escuta apenas no loopback do host.
+O painel fica em `http://127.0.0.1:8788` (use `ARGOS_PORT` para outra porta). O primeiro build baixa os navegadores e as bibliotecas do Playwright; depois a imagem fica pronta.
 
-O primeiro build baixa Firefox e Chromium e instala as bibliotecas do Playwright; a imagem fica maior e o build demora alguns minutos. Depois disso, os navegadores ficam na imagem e não precisam ser baixados de novo.
+## Sessão manual
+
+1. Abra **Conexão** no painel.
+2. Escolha **Usar sessionid manualmente**.
+3. Cole o `sessionid` (e o `csrftoken`, se tiver).
+4. Escolha **Firefox** ou **Chrome/Chromium** e salve.
+
+Ou pela CLI:
+
+```sh
+docker compose exec argos node bin/argos.mjs connection manual \
+  --browser chrome --cookie "$SESSIONID" --csrf "$CSRF"
+```
+
+A sessão e o banco ficam no volume `argos-data` (`/app/data`). Não compartilhe esse volume.
 
 ## Perfil do host (opcional, Linux)
 
-Em Linux, você pode montar um perfil do Firefox ou Chrome como somente leitura para a detecção automática. Exemplo com Firefox:
+Para detecção automática em Linux, monte um perfil somente leitura:
 
 ```yaml
 services:
@@ -44,13 +39,11 @@ services:
       - ${HOME}/.mozilla/firefox:/home/node/.mozilla/firefox:ro
 ```
 
-Para Chrome/Chromium, monte `${HOME}/.config/google-chrome` ou o diretório correspondente em `/home/node/.config/...`. A descriptografia do Chrome depende do keyring do host; se o container não conseguir acessá-lo, use a sessão manual.
-
-Perfis de Windows ou macOS não podem ser descriptografados dentro de um container Linux (DPAPI/Keychain). Nesses casos, use a sessão manual.
+Para Chrome/Chromium, monte `${HOME}/.config/google-chrome` ou o diretório correspondente. A descriptografia do Chrome depende do keyring do host; se o container não conseguir acessá-lo, use a sessão manual. Perfis de Windows/macOS não podem ser descriptografados em um container Linux (DPAPI/Keychain).
 
 ## Modo arquivo
 
-Para rodar apenas como arquivo local, sem navegadores nem scans, use um override:
+Para usar apenas como arquivo/importação, sem scans:
 
 ```yaml
 services:
@@ -59,19 +52,9 @@ services:
       ARGOS_FILE_MODE: "1"
 ```
 
-Nesse modo, a leitura de sessões, a sessão manual, as varreduras ao vivo e o agendador ficam desativados. O container padrão do Compose usa o modo ao vivo com sessão manual.
-
 ## Operação
 
-Use a CLI dentro do container, por exemplo:
-
-```sh
-docker compose exec argos node bin/argos.mjs status
-docker compose exec argos node bin/argos.mjs scan @perfil
-```
-
-O container roda como usuário `node`, com sistema de arquivos somente leitura, `/tmp` em tmpfs, `shm_size` de 1 GB e `init` para encaminhar sinais e recolher processos. O Chromium é iniciado com `--no-sandbox` dentro do container; a fronteira de segurança é o próprio container. Mantenha a porta em loopback e não exponha o painel publicamente.
-
-Atualizações do container são feitas pela imagem: rode `docker compose up --build -d` após baixar uma versão nova. O atualizador interno fica desativado por `ARGOS_DOCKER=1`.
-
-Para backup, use a exportação do painel/API e copie o arquivo exportado para fora do container. `docker compose down` para o serviço; o volume nomeado permanece. Não use `docker compose down -v` se quiser preservar o banco e a sessão.
+- O container roda como `node`, com rootfs somente leitura, `/tmp` em tmpfs, `shm_size` de 1 GB e `init`.
+- O Chromium usa `--no-sandbox` e `--disable-dev-shm-usage` dentro do container; a fronteira de segurança é o container. Mantenha a porta em loopback.
+- Atualizações são feitas pela imagem: `docker compose up --build -d`. O updater interno fica desativado com `ARGOS_DOCKER=1`.
+- Para backup, exporte pelo painel/API e copie o arquivo para fora. `docker compose down` preserva o volume; `down -v` apaga banco e sessão.

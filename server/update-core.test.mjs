@@ -162,8 +162,12 @@ describe('update paths and helpers', () => {
     expect(script).toContain('Move-Item -LiteralPath $app -Destination $old')
     expect(script).toContain('taskkill.exe')
     expect(script).toContain('Test-Health')
-    expect(script).toContain('a versão anterior foi restaurada')
+    expect(script).toContain('Restaurando a versão anterior')
     expect(script).toContain('ConvertFrom-Json')
+    expect(script).toContain('$LauncherPid')
+    expect(script).toContain('Argos.exe')
+    expect(script).toContain('Arquivos da raiz portátil atualizados')
+    expect(script).toContain('"app":"argos"')
   })
 
   it('renders a Windows launcher that escapes the parent job with CIM', () => {

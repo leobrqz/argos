@@ -4,13 +4,15 @@ Cada release publica pacotes Windows x64 e Linux x86-64 com servidor, interface,
 
 ## Artefatos
 
-- `Argos-Windows-x64.zip` — portátil Windows; extraia e rode `argos setup` / `argos serve`.
+- `Argos-Windows-x64.zip` — portátil Windows; extraia e abra `Argos.exe` (launcher nativo com bandeja, servidor e navegador padrão). `argos setup` / `argos serve` continuam disponíveis para CLI.
 - `Argos-Setup-x64.exe` — instalador Windows sem admin; instala em `%LOCALAPPDATA%\Argos`, cria `argos`, `argos-server` e `uninstall.ps1`.
 - `Argos-Linux-x64.tar.gz` — portátil Linux x86-64 com Node.js 24; aceita scans ao vivo com Firefox/Chrome ou dados importados.
 - `argos-release.json` — versão, runtime, plataforma, nome, tamanho e SHA-256 de cada pacote.
 - `SHA256SUMS.txt` — checksums dos três pacotes.
 
 O instalador embute o ZIP Windows; o `.exe` não baixa nada. A imagem Docker é construída do repositório e não é um ativo da release.
+
+O ZIP portátil precisa ter entradas relativas sem o prefixo `./` (por exemplo `app/` e `argos.cmd`). Ao empacotar com o `tar.exe` do Windows, nunca use `.` como origem: o bsdtar grava todas as entradas como `./nome` e o Explorer do Windows não abre o arquivo (a extração nativa encontra zero itens). `zipDirectory` lista as entradas da pasta e passa cada nome explicitamente ao tar. O smoke falha se o Shell do Windows não enumerar o ZIP.
 
 ## Estrutura instalada
 
@@ -39,12 +41,13 @@ O Argos consulta a release estável, baixa o pacote da plataforma e aplica a tro
 - `argos-release.json` é a fonte de integridade: `format: "argos-release"`, `name: "argos"`, `version` igual à tag e `artifacts` com `platform`, `name`, `bytes` e `sha256`.
 - `SHA256SUMS.txt` é fallback.
 - Pacotes: `Argos-Windows-x64.zip` (`win32-x64`) e `Argos-Linux-x64.tar.gz` (`linux-x64`).
-- O download confere tamanho e SHA-256 antes de extrair; o novo `app/` é validado por `package.json`, `server/index.mjs`, `dist/index.html` e runtime.
-- Staging em `<raiz>/.updates`. A troca substitui só `app/` e preserva `data/`; se `ARGOS_DATA_DIR` estiver dentro de `app/`, a aplicação é recusada.
+- O download confere tamanho e SHA-256 antes de extrair; o novo `app/` é validado por `package.json`, `server/index.mjs`, `dist/index.html` e runtime; links simbólicos são recusados.
+- Staging em `<raiz>/.updates`. A troca substitui `app/` e, no portátil Windows, os arquivos da raiz (`Argos.exe`, `.cmd`, `LEIA-ME.txt`, `LICENSE`, `uninstall.ps1`), preservando `data/`; se `ARGOS_DATA_DIR` estiver dentro de `app/`, a aplicação é recusada.
+- Uma única instância por pasta de dados: o servidor adquire um named pipe derivado de `ARGOS_DATA_DIR` e grava `server.json`; o launcher usa esse arquivo para anexar a um servidor da CLI em qualquer porta e detectar quando ele termina.
 - Windows instalado/portátil e Linux portátil aplicam e reiniciam. Desenvolvimento, Docker e modo arquivo apenas mostram o link.
 - `ARGOS_DISABLE_UPDATE=1` desliga as consultas.
 
-No Windows, o aplicador é iniciado por CIM (`Win32_Process.Create`) para sobreviver ao encerramento do servidor. Ele espera o PID antigo, troca `app/`, testa `/api/health` e faz rollback se necessário. O log fica em `<raiz>/.updates/apply.log`.
+No Windows, o aplicador é iniciado por CIM (`Win32_Process.Create`) para sobreviver ao encerramento do servidor. Ele espera o PID antigo, encerra o launcher (`ARGOS_LAUNCHER_PID`) para liberar `Argos.exe`, troca `app/` e a raiz portátil, inicia `Argos.exe`, testa `/api/health` com a versão nova e faz rollback de app e raiz se necessário. O log fica em `<raiz>/.updates/apply.log`.
 
 Para testar sem publicar, use `ARGOS_UPDATE_TEST=1` e `ARGOS_UPDATE_FEED` com um feed HTTP local que sirva JSON, manifesto e pacote. Só `http://127.0.0.1`/`http://localhost` são aceitos nesse modo; produção exige HTTPS e caminhos oficiais do GitHub.
 
@@ -69,11 +72,12 @@ npm run release:build
 
 1. roda `npm test` e `npm run build`;
 2. instala dependências de produção em staging;
-3. copia CLI, servidor, interface e dependências;
+3. copia CLI, servidor, interface e dependências e compila `Argos.exe` (launcher WinForms de bandeja com o Node incluído);
 4. gera ZIP Windows e tarball Linux (baixando o runtime Node Linux oficial);
 5. compila `Argos-Setup-x64.exe` com o ZIP embutido;
 6. gera manifesto e checksums dos três pacotes;
-7. roda o smoke Windows: extrai o ZIP, testa a CLI, instala em pasta temporária, sobe a API em porta livre, verifica `/api/health` e desinstala.
+7. roda o smoke Windows: confere o SHA-256, abre o ZIP pelo Shell do Explorer, extrai o ZIP, executa `Argos.exe` com porta e dados temporários, valida `/api/health` e a parada graciosa, testa a CLI, instala em pasta temporária, sobe a API em porta livre, verifica `/api/health` e desinstala;
+8. roda `scripts/test-portable-update.mjs`: atualização real 1.2.x → 1.2.x+1 por feed local, conferindo troca de `Argos.exe`/raiz/app e preservação de dados, seguida de rollback forçado por arquivo travado, que precisa restaurar o executável, a raiz, o app e os dados.
 
 O tarball Linux usa `./argos setup` (Firefox/Chromium), `./argos serve` e `./argos open`. Se faltarem bibliotecas, `./argos setup --with-deps`. Dados em `$XDG_DATA_HOME/argos/data` ou `~/.local/share/argos/data`, salvo `ARGOS_DATA_DIR`.
 

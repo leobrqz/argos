@@ -33,16 +33,16 @@ The archive stays on the machine. There is no cloud account, remote database or 
 
 ### Windows
 
-Download [`Argos-Setup-x64.exe`](https://github.com/leobrqz/argos/releases/latest/download/Argos-Setup-x64.exe) and run it. It installs under `%LOCALAPPDATA%\Argos` without administrator rights, adds `argos` to the user Path and keeps data in `%LOCALAPPDATA%\Argos\data`.
+Portable: download [`Argos-Windows-x64.zip`](https://github.com/leobrqz/argos/releases/latest/download/Argos-Windows-x64.zip), extract it to a writable folder and open `Argos.exe`. It starts the local server, opens the panel in the default browser and stays in the notification area. The tray menu opens the panel, the data folder and the log, installs the Playwright browsers, restarts the server or exits. Data stays in `data\` next to `Argos.exe` (or in `ARGOS_DATA_DIR`). Each extracted copy runs its own instance; opening the same copy again only brings up its panel. A server started from the CLI on the same data folder is detected through `data\server.json`, so only one server owns the database, on any port. `argos.cmd` and `argos-server.cmd` remain for CLI use.
+
+Installer alternative: download [`Argos-Setup-x64.exe`](https://github.com/leobrqz/argos/releases/latest/download/Argos-Setup-x64.exe) and run it. It installs under `%LOCALAPPDATA%\Argos` without administrator rights, adds `argos` to the user Path and keeps data in `%LOCALAPPDATA%\Argos\data`.
 
 ```powershell
-argos setup   # Firefox and Chromium for Playwright
+argos setup   # Firefox and Chromium for Playwright (or use the tray menu)
 argos serve
 # in another terminal
 argos open
 ```
-
-The portable [`Argos-Windows-x64.zip`](https://github.com/leobrqz/argos/releases/latest/download/Argos-Windows-x64.zip) contains the same app plus `argos.cmd` and `argos-server.cmd`. Extract it to a writable folder and run the same commands.
 
 ### Linux
 
@@ -83,7 +83,7 @@ On Windows, Chrome cookies use DPAPI/AES-GCM; on macOS, the Keychain; on Linux, 
 
 Argos checks the official GitHub release after startup and every six hours. The sidebar shows **Atualizações** with the release notes; downloading and installing require confirmation.
 
-The updater validates the package size and SHA-256 from `argos-release.json`, replaces only `app/` and preserves `data/`. Windows installed/portable and Linux portable packages restart the server automatically. Development checkouts, Docker and file mode show the release link instead. Set `ARGOS_DISABLE_UPDATE=1` to disable checks.
+The updater validates the package size and SHA-256 from `argos-release.json`, replaces `app/` and, in the portable Windows package, the root launcher files (`Argos.exe`, wrappers and docs), always preserving `data/`. Windows installed/portable and Linux portable packages restart the server automatically. Development checkouts, Docker and file mode show the release link instead. Set `ARGOS_DISABLE_UPDATE=1` to disable checks.
 
 ## Instagram export
 
@@ -127,6 +127,7 @@ npm run release:publish
 | `cli/` | `argos` CLI and tests |
 | `scripts/` | Release build, smoke tests and webhook receiver |
 | `installer/` | Windows setup executable and uninstaller |
+| `desktop/launcher/` | Native Windows tray launcher (`Argos.exe`) for the portable ZIP |
 | `docs/` | Release, Docker and contribution notes |
 
 ## Disclaimer

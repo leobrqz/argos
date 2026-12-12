@@ -80,14 +80,70 @@ async function main() {
     if (normalized !== expected) fail(`SHA-256 divergente para ${artifact.name}.`)
   }
 
+  const explorerProbe = spawnSync('powershell.exe', [
+    '-NoProfile',
+    '-NonInteractive',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-Command',
+    '$shell = New-Object -ComObject Shell.Application; $ns = $shell.NameSpace($env:ARGOS_ZIP_PROBE); if ($null -eq $ns -or $ns.Items().Count -eq 0) { exit 3 }; exit 0',
+  ], { encoding: 'utf8', windowsHide: true, env: { ...process.env, ARGOS_ZIP_PROBE: portablePath } })
+  if (explorerProbe.status !== 0) {
+    fail('O Explorer do Windows não abre o ZIP portátil (entradas com prefixo "./"?).', explorerProbe.stderr || explorerProbe.stdout)
+  }
+
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'argos-release-smoke-'))
   try {
     const portable = path.join(temp, 'portable app')
     unzipArchive(portablePath, portable)
-    for (const file of ['argos.cmd', 'argos-server.cmd', 'app/cli/argos.mjs', 'app/server/index.mjs', 'app/runtime/node.exe', 'app/node_modules/playwright/cli.js']) {
+    for (const file of ['Argos.exe', 'argos.cmd', 'argos-server.cmd', 'app/cli/argos.mjs', 'app/server/index.mjs', 'app/runtime/node.exe', 'app/node_modules/playwright/cli.js']) {
       requireFile(path.join(portable, ...file.split('/')))
     }
     if (fs.existsSync(path.join(portable, 'data'))) fail('O ZIP portátil não deve incluir dados do usuário.')
+
+    const launcherPort = await freePort()
+    const launcherData = path.join(temp, 'launcher data')
+    const launcherOutput = { text: '' }
+    const launcher = spawn(path.join(portable, 'Argos.exe'), ['--no-open'], {
+      cwd: portable,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, PORT: String(launcherPort), ARGOS_DATA_DIR: launcherData },
+    })
+    launcher.stdout.on('data', (chunk) => { launcherOutput.text += chunk })
+    launcher.stderr.on('data', (chunk) => { launcherOutput.text += chunk })
+    try {
+      await waitForHealth(launcherPort)
+      requireFile(path.join(launcherData, 'launcher.log'))
+      requireFile(path.join(launcherData, 'argos.db'))
+      const launcherUpdate = await fetch(`http://127.0.0.1:${launcherPort}/api/update`, { signal: AbortSignal.timeout(3000) })
+      const launcherUpdateState = await launcherUpdate.json()
+      if (!launcherUpdate.ok || launcherUpdateState.mode !== 'portable' || launcherUpdateState.canApply !== true) {
+        fail('O pacote portátil não reconheceu o modo de atualização com o launcher.', JSON.stringify(launcherUpdateState))
+      }
+      const stop = spawnSync(path.join(portable, 'Argos.exe'), ['--argos-exit'], {
+        windowsHide: true,
+        timeout: 30000,
+        env: { ...process.env, ARGOS_DATA_DIR: launcherData },
+      })
+      if (stop.status !== 0) fail('O comando de saída do launcher falhou.', stop.stderr || stop.stdout)
+      const exitDeadline = Date.now() + 20000
+      while (launcher.exitCode === null && Date.now() < exitDeadline) await new Promise((resolve) => setTimeout(resolve, 200))
+      if (launcher.exitCode !== 0) fail('O launcher portátil não encerrou com código 0.', launcherOutput.text)
+      let stillUp = false
+      try {
+        const probe = await fetch(`http://127.0.0.1:${launcherPort}/api/health`, { signal: AbortSignal.timeout(1500) })
+        stillUp = probe.ok
+      } catch { stillUp = false }
+      if (stillUp) fail('O servidor Node continuou ativo depois de encerrar o launcher.', launcherOutput.text)
+      if (!fs.readFileSync(path.join(launcherData, 'launcher.log'), 'utf8').includes('Servidor Node encerrado')) {
+        fail('O launcher não confirmou a parada graciosa do servidor.', launcherOutput.text)
+      }
+    } finally {
+      if (launcher.exitCode === null && launcher.pid) {
+        spawnSync('taskkill', ['/PID', String(launcher.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
+      }
+    }
 
     const portableVersion = runBatch(path.join(portable, 'argos.cmd'), ['--version'])
     if (portableVersion.status !== 0 || (portableVersion.stdout.trim() !== manifest.version && portableVersion.stdout.trim() !== `argos ${manifest.version}`)) {

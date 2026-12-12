@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import zlib from 'node:zlib'
+import { spawnSync } from 'node:child_process'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   assertInside,
@@ -16,6 +17,7 @@ import {
   sha256File,
   tarGzipDirectory,
   writeChecksums,
+  zipDirectory,
 } from './release-common.mjs'
 
 const temporary = []
@@ -94,6 +96,24 @@ describe('release helpers', () => {
     }
     expect(modes.get('argos')).toBe(0o755)
     expect(modes.get('README')).toBe(0o644)
+  })
+
+  it.runIf(process.platform === 'win32')('empacota ZIP sem o prefixo "./" que quebra o Explorer', () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'argos-zip-test-'))
+    temporary.push(directory)
+    const source = path.join(directory, 'source')
+    fs.mkdirSync(path.join(source, 'sub'), { recursive: true })
+    fs.writeFileSync(path.join(source, 'argos.cmd'), '@echo off\n')
+    fs.writeFileSync(path.join(source, 'sub', 'LEIA-ME.txt'), 'texto')
+    const archive = path.join(directory, 'package.zip')
+    zipDirectory(source, archive)
+    const tar = path.join(process.env.WINDIR || 'C:\\Windows', 'System32', 'tar.exe')
+    const listing = spawnSync(tar, ['-tf', archive], { encoding: 'utf8' })
+    expect(listing.status).toBe(0)
+    const names = listing.stdout.trim().split(/\r?\n/)
+    expect(names).toContain('argos.cmd')
+    expect(names).toContain('sub/LEIA-ME.txt')
+    expect(names.some((name) => name.startsWith('./') || name.startsWith('.\\'))).toBe(false)
   })
 
   it('writes and reads SHA-256 inventories', () => {

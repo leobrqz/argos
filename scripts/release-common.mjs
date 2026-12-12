@@ -148,9 +148,13 @@ export function runPowerShell(script, env = {}) {
 
 export function zipDirectory(sourceDir, targetZip) {
   fs.rmSync(targetZip, { force: true })
+  const entries = fs.readdirSync(sourceDir).sort()
+  if (entries.length === 0) throw new Error(`Pasta vazia para empacotar: ${sourceDir}`)
   const windowsTar = path.join(process.env.WINDIR || 'C:\\Windows', 'System32', 'tar.exe')
   if (fs.existsSync(windowsTar)) {
-    run(windowsTar, ['-a', '-c', '-f', targetZip, '-C', sourceDir, '.'])
+    // Nunca use "." como origem: o bsdtar grava todas as entradas como "./nome" e o
+    // Explorer do Windows não abre esse ZIP (a extração nativa resulta em zero itens).
+    run(windowsTar, ['-a', '-c', '-f', targetZip, '-C', sourceDir, '--', ...entries])
     return
   }
   runPowerShell('Compress-Archive -Path (Join-Path $env:ARGOS_ZIP_SOURCE "*") -DestinationPath $env:ARGOS_ZIP_TARGET -CompressionLevel Optimal -Force', {

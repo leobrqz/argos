@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import express from 'express'
@@ -31,6 +32,70 @@ const HOST = process.env.HOST || '127.0.0.1'
 const FILE_MODE = process.env.ARGOS_FILE_MODE === '1'
 const JOB_TTL_MS = 30 * 60 * 1000
 const SCAN_TIMEOUT_MS = Number(process.env.ARGOS_SCAN_TIMEOUT_MS) || 15 * 60 * 1000
+
+const SERVER_INFO_FILE = path.join(DATA_DIR, 'server.json')
+const INSTANCE_LOCK_NAME = process.platform === 'win32'
+  ? `argos-${crypto.createHash('sha256').update(DATA_DIR.toLowerCase()).digest('hex').slice(0, 24)}`
+  : null
+let instanceLock = null
+
+function acquireInstanceLock() {
+  if (!INSTANCE_LOCK_NAME) return Promise.resolve()
+  return new Promise((resolve, reject) => {
+    const lock = net.createServer((socket) => socket.end())
+    lock.once('error', (error) => {
+      lock.close()
+      if (error?.code === 'EADDRINUSE') {
+        const conflict = new Error('Já existe um servidor Argos usando esta pasta de dados.')
+        conflict.code = 'data_dir_in_use'
+        reject(conflict)
+        return
+      }
+      reject(error)
+    })
+    lock.listen(`\\\\.\\pipe\\${INSTANCE_LOCK_NAME}`, () => {
+      instanceLock = lock
+      resolve()
+    })
+  })
+}
+
+function writeServerInfo() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true })
+    const target = SERVER_INFO_FILE
+    const temporary = `${target}.${process.pid}.tmp`
+    fs.writeFileSync(temporary, `${JSON.stringify({
+      app: 'argos',
+      version: PACKAGE_VERSION,
+      instance: process.env.ARGOS_INSTANCE_ID || null,
+      pid: process.pid,
+      port: PORT,
+      dataDir: DATA_DIR,
+      startedAt: new Date().toISOString(),
+    }, null, 2)}\n`, 'utf8')
+    fs.renameSync(temporary, target)
+  } catch (error) {
+    console.error('[argos] não consegui registrar server.json:', error.message)
+  }
+}
+
+function removeServerInfo() {
+  try {
+    const current = JSON.parse(fs.readFileSync(SERVER_INFO_FILE, 'utf8'))
+    if (Number(current.pid) === process.pid) fs.rmSync(SERVER_INFO_FILE, { force: true })
+  } catch { /* arquivo ausente ou já substituído */ }
+}
+
+try {
+  await acquireInstanceLock()
+} catch (error) {
+  if (error?.code === 'data_dir_in_use') {
+    console.error(`[argos] ${error.message} Use outra pasta de dados (ARGOS_DATA_DIR) ou encerre o outro processo.`)
+    process.exit(1)
+  }
+  throw error
+}
 
 const jobs = new Map()
 let activeJobId = null
@@ -220,7 +285,14 @@ async function refreshRadarAndNotify() {
 }
 
 app.get('/api/health', (request, response) => {
-  response.json({ ok: true })
+  response.json({
+    ok: true,
+    app: 'argos',
+    version: PACKAGE_VERSION,
+    instance: process.env.ARGOS_INSTANCE_ID || null,
+    pid: process.pid,
+    dataDir: DATA_DIR,
+  })
 })
 
 app.get('/api/connection', (request, response) => {
@@ -864,6 +936,7 @@ app.use((error, request, response, next) => {
 
 const server = app.listen(PORT, HOST, () => {
   console.log(`[argos] API local em http://${HOST}:${PORT}`)
+  writeServerInfo()
   if (!fs.existsSync(indexFile)) {
     console.log('[argos] Modo desenvolvimento: abra a interface em http://localhost:5173')
   }
@@ -880,6 +953,8 @@ const shutdown = () => {
   scheduler.stop()
   const finish = () => {
     try { archive.close() } catch { /* o banco já pode estar fechado */ }
+    removeServerInfo()
+    try { instanceLock?.close() } catch { /* o lock já pode estar fechado */ }
     process.exit(0)
   }
   server.close(finish)
@@ -889,11 +964,45 @@ shutdownServer = shutdown
 process.on('SIGINT', shutdown)
 process.on('SIGTERM', shutdown)
 
+if (process.env.ARGOS_LAUNCHER_CONTROL === '1') {
+  process.stdin.setEncoding('utf8')
+  let pending = ''
+  process.stdin.on('data', (chunk) => {
+    pending += chunk
+    let index
+    while ((index = pending.indexOf('\n')) >= 0) {
+      const line = pending.slice(0, index).trim()
+      pending = pending.slice(index + 1)
+      if (line === 'ARGOS_CONTROL/1 STOP') shutdown()
+    }
+  })
+  process.stdin.on('end', shutdown)
+  process.stdin.on('close', shutdown)
+  process.stdin.resume()
+  const launcherPid = Number(process.env.ARGOS_LAUNCHER_PID) || 0
+  if (launcherPid > 0) {
+    const watchdog = setInterval(() => {
+      try {
+        process.kill(launcherPid, 0)
+      } catch (error) {
+        if (error?.code === 'ESRCH') {
+          clearInterval(watchdog)
+          shutdown()
+        }
+      }
+    }, 2000)
+    watchdog.unref?.()
+  }
+}
+
+
 server.on('error', (error) => {
   if (error.code === 'EADDRINUSE') {
     console.error(`[argos] A porta ${PORT} já está em uso. Feche o outro processo ou use PORT=outra_porta.`)
   } else {
     console.error('[argos] não consegui iniciar o servidor:', error)
   }
-  process.exitCode = 1
+  removeServerInfo()
+  try { instanceLock?.close() } catch { /* o lock já pode estar fechado */ }
+  process.exit(1)
 })

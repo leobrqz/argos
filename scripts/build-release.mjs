@@ -17,6 +17,7 @@ import {
   releaseContext,
   run,
   runNpm,
+  runPowerShell,
   sha256File,
   tarGzipDirectory,
   writeChecksums,
@@ -53,18 +54,69 @@ function writePortableReadme(portableRoot) {
     'Argos — pacote portátil Windows x64',
     '',
     '1. Extraia esta pasta em um local com permissão de escrita.',
-    '2. Abra um terminal nessa pasta e rode: argos setup',
-    '3. Inicie o servidor com: argos serve',
-    '4. Em outro terminal, abra o painel com: argos open',
+    '2. Abra Argos.exe. Ele inicia o servidor local e abre o painel no navegador.',
+    '3. Use o ícone do Argos na bandeja para abrir o painel, a pasta de dados, o log ou sair.',
     '',
-    'O argos setup instala Firefox e Chromium usados pelo Playwright.',
+    'Na primeira vez, use "Instalar navegadores (Playwright)" no menu da bandeja',
+    'para baixar Firefox e Chromium usados nas verificações.',
     'As verificações usam a sessão do Firefox ou Chrome deste computador, ou uma sessão manual.',
-    'O comando argos sai desta pasta e usa o Node incluído em app\\runtime.',
     'Os dados ficam em data\\ dentro desta pasta (ou em ARGOS_DATA_DIR, se definido).',
+    'Os comandos argos.cmd e argos-server.cmd continuam disponíveis para uso avançado.',
     'Para instalar no menu Iniciar/Path, use Argos-Setup-x64.exe.',
     '',
   ].join('\r\n')
   fs.writeFileSync(path.join(portableRoot, 'LEIA-ME.txt'), text, 'utf8')
+}
+
+function buildPortableLauncher(portableRoot, staging, csc, version) {
+  const source = path.join(ROOT, 'desktop', 'launcher', 'Argos.cs')
+  if (!fs.existsSync(source)) throw new Error(`Launcher Windows ausente: ${source}`)
+  const iconPng = path.join(DIST_DIR, 'icon-192.png')
+  if (!fs.existsSync(iconPng)) throw new Error(`Ícone do launcher ausente: ${iconPng}`)
+  const icon = path.join(staging, 'argos-launcher.ico')
+  runPowerShell([
+    'Add-Type -AssemblyName System.Drawing',
+    '$source = [System.Drawing.Image]::FromFile($env:ARGOS_ICON_PNG)',
+    '$bitmap = New-Object System.Drawing.Bitmap 64, 64',
+    '$graphics = [System.Drawing.Graphics]::FromImage($bitmap)',
+    '$graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic',
+    '$graphics.DrawImage($source, 0, 0, 64, 64)',
+    '$graphics.Dispose()',
+    '$source.Dispose()',
+    '$icon = [System.Drawing.Icon]::FromHandle($bitmap.GetHicon())',
+    '$stream = [System.IO.File]::Create($env:ARGOS_ICON_ICO)',
+    '$icon.Save($stream)',
+    '$stream.Close()',
+    '$icon.Dispose()',
+    '$bitmap.Dispose()',
+  ].join('\r\n'), { ARGOS_ICON_PNG: iconPng, ARGOS_ICON_ICO: icon })
+  const numericVersion = `${version}.0`
+  const assembly = path.join(staging, 'AssemblyInfo.Launcher.cs')
+  fs.writeFileSync(assembly, [
+    'using System.Reflection;',
+    '[assembly: AssemblyTitle("Argos")]',
+    '[assembly: AssemblyDescription("Inicializador portátil do Argos")]',
+    '[assembly: AssemblyProduct("Argos")]',
+    '[assembly: AssemblyCompany("Argos")]',
+    `[assembly: AssemblyVersion("${numericVersion}")]`,
+    `[assembly: AssemblyFileVersion("${numericVersion}")]`,
+    `[assembly: AssemblyInformationalVersion("${version}")]`,
+    '',
+  ].join('\n'), 'utf8')
+  const launcher = path.join(portableRoot, 'Argos.exe')
+  const launcherArgs = [
+    '/nologo',
+    '/target:winexe',
+    '/platform:x64',
+    '/optimize+',
+    '/codepage:65001',
+    `/win32icon:${icon}`,
+    `/out:${launcher}`,
+  ]
+  for (const reference of csc.references) launcherArgs.push(`/reference:${reference}`)
+  launcherArgs.push(assembly, source)
+  run(csc.csc, launcherArgs)
+  if (!fs.existsSync(launcher)) throw new Error(`Launcher Windows não foi gerado: ${launcher}`)
 }
 
 async function downloadLinuxNode(destination) {
@@ -223,6 +275,7 @@ async function build() {
     fs.writeFileSync(path.join(portableRoot, 'argos.cmd'), wrapper('cli\\argos.mjs'), 'utf8')
     fs.writeFileSync(path.join(portableRoot, 'argos-server.cmd'), wrapper('server\\index.mjs'), 'utf8')
     writePortableReadme(portableRoot)
+    buildPortableLauncher(portableRoot, staging, csc, context.version)
 
     log('\n[4/5] Gerando pacotes portáteis e instalador')
     const linuxPortable = await buildLinuxPortable(staging, appRoot)
@@ -277,6 +330,7 @@ async function build() {
 
     if (!noSmoke) {
       run(process.execPath, [path.join(ROOT, 'scripts', 'test-release-package.mjs'), '--release-dir', outputDir])
+      run(process.execPath, [path.join(ROOT, 'scripts', 'test-portable-update.mjs'), '--release-dir', outputDir])
     }
 
     log('')

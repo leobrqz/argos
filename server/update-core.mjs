@@ -69,10 +69,29 @@ export function releaseUrl(version) {
   return `${RELEASES_URL}/tag/v${version}`
 }
 
+function resolveExistingPath(target) {
+  let current = path.resolve(target)
+  const missing = []
+  while (true) {
+    try {
+      const real = fs.realpathSync.native ? fs.realpathSync.native(current) : fs.realpathSync(current)
+      return path.resolve(real, ...missing.reverse())
+    } catch {
+      const parent = path.dirname(current)
+      if (parent === current) return path.resolve(target)
+      missing.push(path.basename(current))
+      current = parent
+    }
+  }
+}
+
 export function isPathInside(parent, child) {
-  const base = path.resolve(parent)
-  const target = path.resolve(child)
-  const relative = path.relative(base, target)
+  const windows = process.platform === 'win32'
+  const base = resolveExistingPath(parent)
+  const target = resolveExistingPath(child)
+  const relative = windows
+    ? path.relative(base.toLowerCase(), target.toLowerCase())
+    : path.relative(base, target)
   if (relative === '') return true
   return !relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative)
 }
@@ -224,6 +243,10 @@ $config = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
 $ParentPid = [int]$config.parentPid
 $InstallRoot = [string]$config.installRoot
 $StagedApp = [string]$config.stagedApp
+$StagedRoot = [string]$config.stagedRoot
+$ReplaceRoot = [bool]$config.replaceRoot
+$LauncherPid = 0
+if ($null -ne $config.launcherPid) { $LauncherPid = [int]$config.launcherPid }
 $Version = [string]$config.version
 $RestartPath = [string]$config.restartPath
 $HealthUrl = [string]$config.healthUrl
@@ -244,13 +267,17 @@ function Write-Log([string]$Message) {
 function Test-Health {
   try {
     $response = Invoke-WebRequest -UseBasicParsing -Uri $HealthUrl -TimeoutSec 2 -ErrorAction Stop
-    return $response.StatusCode -eq 200
+    $body = [string]$response.Content
+    return $response.StatusCode -eq 200 -and $body.Contains('"app":"argos"') -and $body.Contains('"version":"' + $Version + '"')
   } catch {
     return $false
   }
 }
 
 function Start-Argos {
+  if ([System.IO.Path]::GetExtension($RestartPath) -ieq '.exe') {
+    return Start-Process -FilePath $RestartPath -WorkingDirectory $InstallRoot -WindowStyle Hidden -PassThru
+  }
   $shell = $env:ComSpec
   if (-not $shell) { $shell = 'cmd.exe' }
   $arguments = '/d /s /c ""' + $RestartPath + '""'
@@ -258,8 +285,40 @@ function Start-Argos {
 }
 
 $app = Join-Path $InstallRoot 'app'
-$old = Join-Path $InstallRoot ('app.old-' + $Version + '-' + (Get-Date -Format 'yyyyMMddHHmmss'))
+$stamp = Get-Date -Format 'yyyyMMddHHmmss'
+$old = Join-Path $InstallRoot ('app.old-' + $Version + '-' + $stamp)
+$rootBackup = Join-Path $InstallRoot ('root.old-' + $Version + '-' + $stamp)
+$rootCopied = New-Object System.Collections.ArrayList
+$rootSwapped = $false
+$appSwapped = $false
+$parentStopped = $false
 $restarted = $null
+
+function Restore-Root {
+  if (-not $rootSwapped) { return }
+  foreach ($name in $rootCopied) {
+    $target = Join-Path $InstallRoot ([string]$name)
+    if (Test-Path -LiteralPath $target) {
+      Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  }
+  if (Test-Path -LiteralPath $rootBackup) {
+    foreach ($item in Get-ChildItem -LiteralPath $rootBackup -Force) {
+      Move-Item -LiteralPath $item.FullName -Destination (Join-Path $InstallRoot $item.Name) -Force
+    }
+    Remove-Item -LiteralPath $rootBackup -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+
+function Restore-App {
+  if (-not $appSwapped) { return }
+  if (Test-Path -LiteralPath $app) {
+    Move-Item -LiteralPath $app -Destination ($app + '.failed-' + $stamp) -ErrorAction SilentlyContinue
+  }
+  if (Test-Path -LiteralPath $old) {
+    Move-Item -LiteralPath $old -Destination $app -Force
+  }
+}
 
 try {
   Write-Log ('Aguardando o Argos encerrar (PID ' + $ParentPid + ').')
@@ -270,16 +329,66 @@ try {
   if (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue) {
     throw 'O Argos não encerrou dentro do tempo esperado; a atualização foi cancelada.'
   }
+  $parentStopped = $true
   Start-Sleep -Seconds 1
+
+  if ($LauncherPid -gt 0) {
+    $launcher = Get-Process -Id $LauncherPid -ErrorAction SilentlyContinue
+    if ($launcher) {
+      $matchesLauncher = $false
+      try {
+        $expected = Join-Path $InstallRoot 'Argos.exe'
+        $matchesLauncher = [string]::Equals(
+          [System.IO.Path]::GetFullPath($launcher.Path),
+          [System.IO.Path]::GetFullPath($expected),
+          [System.StringComparison]::OrdinalIgnoreCase)
+      } catch { }
+      if ($matchesLauncher) {
+        Write-Log ('Encerrando o launcher para liberar Argos.exe (PID ' + $LauncherPid + ').')
+        Stop-Process -Id $LauncherPid -Force -ErrorAction SilentlyContinue
+        $launcherDeadline = (Get-Date).AddSeconds(10)
+        while ((Get-Process -Id $LauncherPid -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $launcherDeadline)) {
+          Start-Sleep -Milliseconds 250
+        }
+        if (Get-Process -Id $LauncherPid -ErrorAction SilentlyContinue) {
+          throw 'O launcher não encerrou; não é possível substituir Argos.exe.'
+        }
+      } else {
+        Write-Log ('PID do launcher não corresponde a ' + (Join-Path $InstallRoot 'Argos.exe') + '; seguindo sem encerrá-lo.')
+      }
+    }
+  }
+
+  if ($ReplaceRoot -and -not (Test-Path -LiteralPath $StagedRoot)) {
+    throw 'O pacote não tem a raiz portátil esperada; a atualização foi cancelada.'
+  }
 
   Write-Log ('Trocando ' + $app + ' por ' + $StagedApp + '.')
   Move-Item -LiteralPath $app -Destination $old
   try {
     Move-Item -LiteralPath $StagedApp -Destination $app
+    $appSwapped = $true
   } catch {
     if (Test-Path -LiteralPath $app) { Remove-Item -LiteralPath $app -Recurse -Force -ErrorAction SilentlyContinue }
     Move-Item -LiteralPath $old -Destination $app
     throw
+  }
+
+  if ($ReplaceRoot) {
+    New-Item -ItemType Directory -Path $rootBackup -Force | Out-Null
+    $rootSwapped = $true
+    foreach ($item in Get-ChildItem -LiteralPath $StagedRoot -Force) {
+      if ($item.Name -in @('app', 'data', '.updates')) { continue }
+      if ($item.Name -like 'root.old-*' -or $item.Name -like 'root.failed-*') { continue }
+      $target = Join-Path $InstallRoot $item.Name
+      if (Test-Path -LiteralPath $target) {
+        Move-Item -LiteralPath $target -Destination (Join-Path $rootBackup $item.Name) -Force
+      }
+      [void]$rootCopied.Add($item.Name)
+      Copy-Item -LiteralPath $item.FullName -Destination $target -Recurse -Force
+    }
+    $rootSwapped = $true
+    Write-Log 'Arquivos da raiz portátil atualizados (inclui Argos.exe).'
   }
 
   Write-Log 'Iniciando o Argos atualizado.'
@@ -292,21 +401,12 @@ try {
   }
 
   if (-not $healthy) {
-    Write-Log 'A nova versão não respondeu; restaurando a versão anterior.'
-    if ($restarted -and -not $restarted.HasExited) {
-      & taskkill.exe /PID $restarted.Id /T /F | Out-Null
-    }
-    if (Test-Path -LiteralPath $app) {
-      Move-Item -LiteralPath $app -Destination ($app + '.failed-' + (Get-Date -Format 'yyyyMMddHHmmss'))
-    }
-    Move-Item -LiteralPath $old -Destination $app
-    Start-Argos | Out-Null
-    $restarted = $null
-    throw 'A nova versão não respondeu ao teste de saúde; a versão anterior foi restaurada.'
+    throw 'A nova versão não respondeu ao teste de saúde.'
   }
 
   Write-Log 'Atualização aplicada com sucesso.'
   Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $rootBackup -Recurse -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $ConfigPath -Force -ErrorAction SilentlyContinue
   if ($config.launcherPath) { Remove-Item -LiteralPath ([string]$config.launcherPath) -Force -ErrorAction SilentlyContinue }
@@ -315,6 +415,13 @@ try {
   Write-Log ('Falha na atualização: ' + $_.Exception.Message)
   if ($restarted -and -not $restarted.HasExited) {
     & taskkill.exe /PID $restarted.Id /T /F | Out-Null
+  }
+  if ($parentStopped) {
+    Start-Sleep -Seconds 1
+    Restore-Root
+    Restore-App
+    Write-Log 'Restaurando a versão anterior.'
+    try { Start-Argos | Out-Null } catch { Write-Log ('Não consegui reiniciar a versão anterior: ' + $_.Exception.Message) }
   }
   exit 1
 }

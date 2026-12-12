@@ -78,11 +78,17 @@ export function detectUpdateMode({ appRoot, dataDir, platform = process.platform
   let installRoot = null
   let restartPath = null
   let mode = 'unknown'
+  let usesLauncher = false
   if (platform === 'win32') {
     if (fs.existsSync(path.join(parent, 'bin', 'argos-server.cmd'))) {
       installRoot = parent
       restartPath = path.join(parent, 'bin', 'argos-server.cmd')
       mode = 'installed'
+    } else if (fs.existsSync(path.join(parent, 'Argos.exe'))) {
+      installRoot = parent
+      restartPath = path.join(parent, 'Argos.exe')
+      mode = 'portable'
+      usesLauncher = true
     } else if (fs.existsSync(path.join(parent, 'argos-server.cmd'))) {
       installRoot = parent
       restartPath = path.join(parent, 'argos-server.cmd')
@@ -124,7 +130,7 @@ export function detectUpdateMode({ appRoot, dataDir, platform = process.platform
     }
   }
 
-  return { mode, installRoot, restartPath, canCheck: true, canApply: true, reason: null }
+  return { mode, installRoot, restartPath, usesLauncher, canCheck: true, canApply: true, reason: null }
 }
 
 function httpError(status) {
@@ -223,6 +229,32 @@ function cleanup(directory) {
   try { fs.rmSync(directory, { recursive: true, force: true }) } catch { /* A próxima atualização limpa. */ }
 }
 
+function assertNoLinks(directory) {
+  const stack = [directory]
+  while (stack.length > 0) {
+    const current = stack.pop()
+    let entries
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true })
+    } catch {
+      throw updateError('extract_failed', 'Não consegui inspecionar o pacote extraído.')
+    }
+    for (const entry of entries) {
+      const full = path.join(current, entry.name)
+      let stat
+      try {
+        stat = fs.lstatSync(full)
+      } catch {
+        throw updateError('extract_failed', 'Não consegui inspecionar o pacote extraído.')
+      }
+      if (stat.isSymbolicLink()) {
+        throw updateError('invalid_metadata', 'O pacote contém links simbólicos e foi recusado.')
+      }
+      if (stat.isDirectory()) stack.push(full)
+    }
+  }
+}
+
 function workDirectories(installRoot) {
   const updatesDir = path.join(installRoot, '.updates')
   try {
@@ -237,11 +269,11 @@ function workDirectories(installRoot) {
 function cleanupStaleInstall(installRoot) {
   try {
     for (const entry of fs.readdirSync(installRoot)) {
-      if (!/^app\.(old|failed)-/.test(entry)) continue
+      if (!/^(app|root)\.(old|failed)-/.test(entry)) continue
       const full = path.join(installRoot, entry)
       try {
         const stat = fs.statSync(full)
-        if (entry.startsWith('app.failed-') && Date.now() - stat.mtimeMs < 7 * 24 * 60 * 60 * 1000) continue
+        if ((entry.startsWith('app.failed-') || entry.startsWith('root.old-')) && Date.now() - stat.mtimeMs < 7 * 24 * 60 * 60 * 1000) continue
         fs.rmSync(full, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
       } catch { /* a próxima inicialização tenta de novo */ }
     }
@@ -448,9 +480,13 @@ export function createUpdateService({
       const entries = await listArchive(archivePath, platform)
       assertSafeEntries(entries)
       await extractArchive(archivePath, extractDir, platform)
+      assertNoLinks(extractDir)
       const appDir = path.join(extractDir, 'app')
       validateStagedApp(appDir, selected.version, platform)
-      staged = { appDir, archivePath, workDir, version: selected.version }
+      if (detected.usesLauncher && platform === 'win32' && !fs.existsSync(path.join(extractDir, 'Argos.exe'))) {
+        throw updateError('invalid_metadata', 'O pacote não contém o launcher Argos.exe esperado.')
+      }
+      staged = { appDir, rootDir: extractDir, archivePath, workDir, version: selected.version }
       status = 'downloaded'
       progress = { percent: 100, transferredBytes: integrity.bytes, totalBytes: integrity.bytes }
       error = null
@@ -509,6 +545,7 @@ export function createUpdateService({
           'ARGOS_UPDATE_FEED',
           'ARGOS_UPDATE_TEST',
           'ARGOS_DISABLE_UPDATE',
+          'ARGOS_NO_OPEN',
           'NODE_ENV',
         ]) {
           if (env[name] !== undefined && env[name] !== '') environment[name] = String(env[name])
@@ -516,12 +553,16 @@ export function createUpdateService({
         environment.ARGOS_DATA_DIR = dataDir
         environment.HOST = env.HOST || '127.0.0.1'
         environment.PORT = String(port)
+        const launcherPid = Number(env.ARGOS_LAUNCHER_PID) || 0
         fs.writeFileSync(scriptPath, renderWindowsApplyScript(), 'utf8')
         fs.writeFileSync(launcherPath, renderWindowsApplyLauncher(), 'utf8')
         fs.writeFileSync(configPath, JSON.stringify({
           parentPid: process.pid,
           installRoot: detected.installRoot,
           stagedApp: staged.appDir,
+          stagedRoot: staged.rootDir,
+          replaceRoot: detected.usesLauncher,
+          launcherPid,
           version: staged.version,
           restartPath: detected.restartPath,
           healthUrl,
